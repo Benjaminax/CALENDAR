@@ -1,0 +1,188 @@
+Course Code,Course Name,Level,Cohort,Faculty,Department,Universal,Programmes / Groups,Sections,Periods / Week (per Section),Session Split,Total Scheduled Periods,Credits,Teachers,Scheduled,Notes
+AC/BF/EP/IT/CS/AI1234,Financial Accounting I,100,C1,Faculty of Business Administration & Communication Arts; Faculty of Computational Science & Informatics,Business Administration and Entrepreneurship; Informatics; Computational Sciences,No,"BBA-AC, BBA-BF, BBA-EP, BSC-IT, BSC-CS, BSC-AI",1,3,3,3,3,Dr Felix Kwame Nyarko,Yes,
+AP1220,Introduction to Advertising,100,C1,Faculty of Business Administration & Communication Arts,Communication Arts,No,BA-AP,1,3,3,3,3,Mr. Nana Kojo Dadzie,Yes,
+AP1221,Introduction to Public Relations,100,C1,Faculty of Business Administration & Communication Arts,Communication Arts,No,BA-AP,1,3,3,3,3,Mr. Nana Kojo Dadzie,Yes,
+BE/CE/EE/RE1246,Introduction to Electrical and Electronics Engineering,100,C1,Faculty of Engineering,"Biomedical Engineering; Electrical, Electronics & Computer Engineering; Mechanical, Industrial & Systems Engineering",No,"BSC-EE, BSC-RE, BSC-CE, BSC-BE",1,4,2+2,4,3,Mr. Michael Mensah,Yes,
+CS/IT1230,Emerging Technologies,100,C1,Faculty of Computational Science & Informatics,Computational Sciences; Informatics,No,"BSC-IT, BSC-CS",1,3,3,3,2,Mr. Julius Kwaku Amegadzie,Yes,
+CS1246,Introduction to Electrical and Electronics Engineering,100,C1,Faculty of Computational Science & Informatics,Computational Sciences,No,BSC-CS,1,4,2+2,4,3,Mr. Emmanuel Prah,Yes,
+CW100,Career Workshop (Cohort 1),100,C1,University-Wide / General Education,Career Services,Yes,All programmes,1,2,2,2,,Mr. Emmanuel Woyome,Yes,
+EP/MK1273,Market Intelligence,100,C1,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,"BBA-EP, BBA-MK",1,3,3,3,3,Dr Rita Boateng,Yes,
+GB1215,Introduction to Economics,100,C1,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BA-JM,1,3,3,3,3,Mr. Eugene Bawelle,Yes,
+GB1216,Principles of Management,100,C1,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,"BBA-AC, BBA-BF, BBA-EP, BBA-HR, BBA-MK, BA-AP, BA-JM",1,3,3,3,3,Mr. Alfred Semeko,Yes,
+GB1217,Principles of Microeconomics,100,C1,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,"BBA-AC, BBA-BF, BBA-EP, BBA-HR, BBA-MK, BSC-AI",1,3,3,3,3,Dr Joseph Kwasi Asafo,Yes,
+GE1205,Introduction to Multidisciplinary Design,100,C1,Faculty of Engineering,General Engineering,No,"BSC-EE, BSC-ME, BSC-RE, BSC-CE, BSC-BE, BSC-EC, BSC-IE",1,4,2+2,4,2,Mr. John Yirijor; Mr. Michael Mensah,Yes,Co-teaching
+GE1206,Programming in C,100,C1,Faculty of Engineering,General Engineering,No,All BSC programmes,1,4,2+2,4,3,Mr. Mike Kelly,Yes,
+GE1207/GE2207,Sensors Measurements & Instrumentation,100,C1,Faculty of Engineering,General Engineering,No,"BSC-EE, BSC-ME, BSC-RE, BSC-CE, BSC-BE, BSC-EC, BSC-IE",1,4,2+2,4,3,Prof. Michael Awaah,Yes,
+GE1208,Principles of Chemistry I,100,C1,Faculty of Engineering,General Engineering,No,BSC-BE,1,4,2+2,4,3,Mr Louis Darko,Yes,
+GE1209,Physics II: Electromagnetric Field Theory,100,C1,Faculty of Engineering,General Engineering,No,BSC-BE,1,4,2+2,4,,Dr. Michael Gyan,Yes,Spelling copied from timetable
+HR/EP1264,Principles of Human Resource Management (HRM),100,C1,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,"BBA-EP, BBA-HR",1,3,3,3,3,Mr. Alfred Semeko,Yes,
+HR1261,Business Government and Society,100,C1,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BBA-HR,1,3,3,3,3,Mr. Alfred Semeko,Yes,
+IE1260,Introduction to Industrial and Systems Engineering,100,C1,Faculty of Engineering,"Mechanical, Industrial & Systems Engineering",No,BSC-IE,1,4,2+2,4,3,Dr. Samiru Alhassan,Yes,
+JM/AP1224,Visual Communication,100,C1,Faculty of Business Administration & Communication Arts,Communication Arts,No,"BA-AP, BA-JM",1,3,3,3,3,Mrs. Afi Agudetse,Yes,
+JM1225,Introduction to Journalism and Mass Communication,100,C1,Faculty of Business Administration & Communication Arts,Communication Arts,No,BA-JM,1,3,3,3,3,Mr. Michael Yamoah,Yes,
+ME/RE/IE1270,Engineering Mechanics,100,C1,Faculty of Engineering,"Mechanical, Industrial & Systems Engineering",No,"BSC-ME, BSC-RE, BSC-IE",1,4,2+2,4,3,Mr. Emmanuel Prah,Yes,
+MK1275,Principles of Marketing,100,C1,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BBA-MK,1,3,3,3,3,Prof. George Amoako,Yes,
+MT1202/MT1204,Analytic Geometry and Calculus I/ Mathematics for Computing (with MATLAB),100,C1,Faculty of Computational Science & Informatics,Mathematics & Sciences,No,All BSC programmes,1,4,2+2,4,3,Mr. Godfred Badu,Yes,
+UC1201,Fundamentals of Innovation and Entrepreneurship (FIE) Seminar II,100,C1,University-Wide / General Education,University Core,Yes,"BBA-AC, BBA-BF, BBA-EP, BBA-HR, BBA-MK, BA-AP, BA-JM, BSC-IT, BSC-CS, BSC-EE, BSC-ME, BSC-RE, BSC-CE, BSC-AI",1,2,2,2,0,Mr. Emmanuel Kwame Yeboah,Yes,
+UC1202,Logic and Critical Thinking,100,C1,University-Wide / General Education,University Core,Yes,All programmes,1,2,2,2,2,Prof. Enoch Opoku Antwi,Yes,
+UC1203,Text and Meaning,100,C1,University-Wide / General Education,University Core,Yes,All programmes,1,3,3,3,2,Mrs. Diana McBagonluri,Yes,
+AI1130/IT1130/CS1130,Data Analysis (using MS Excel),100,C2,Faculty of Computational Science & Informatics,Computational Sciences; Informatics,No,"BSC-IT, BSC-CS, BSC-AI",1,4,2+2,4,3,Miss Ellen Akongwin Abanga,Yes,
+AP1125/JM1125,Communication Studies and Culture,100,C2,Faculty of Business Administration & Communication Arts,Communication Arts,No,"BA-AP, BA-JM",1,3,3,3,3,Mr. Michael Yamoah,Yes,
+BE1181,Introduction to Biomedical Engineering,100,C2,Faculty of Engineering,Biomedical Engineering,No,BSC-BE,1,4,2+2,4,3,Mr. Jacob Quarshie; Dr. Danyuo Yiporo; Dr. Hephzi Tagoe; Mr. Emmanuel Prah,Yes,Co-teaching
+CW100,Career Workshop (Cohort 2),100,C2,University-Wide / General Education,Career Services,Yes,All programmes,2,2,2,4,,Mr. Emmanuel Woyome,Yes,"Sections: Group A, Group B"
+GB1115,Introduction to Doing Business in Africa,100,C2,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,All BBA programmes,1,3,3,3,3,Mr. David Agyeman Duah,Yes,
+GE1105,Introduction to Engineering,100,C2,Faculty of Engineering,General Engineering,No,"BSC-EE, BSC-ME, BSC-RE, BSC-CE, BSC-BE, BSC-EC, BSC-IE",1,4,2+2,4,3,Mr. John Yirijor; Prof. Fred McBagonluri; Mr. Michael Mensah; Dr. Lucy Agyepong,Yes,Co-teaching. Timetable tag: ALL ENGINEERING
+GE1107,Physical Sciences,100,C2,Faculty of Engineering,General Engineering,No,"BSC-CS, BSC-EE, BSC-ME, BSC-RE, BSC-CE, BSC-AI, BSC-BE, BSC-EC, BSC-IE",1,4,2+2,4,3,Mr. John Yirijor,Yes,
+GE1109,Physics I: Mechanics,100,C2,Faculty of Engineering,General Engineering,No,BSC-BE,1,4,2+2,4,3,Prof. B. J. B. Nyarko,Yes,
+IT1131,IT Infrastructure,100,C2,Faculty of Computational Science & Informatics,Informatics,No,BSC-IT,1,4,2+2,4,3,Mr. Joseph Danso,Yes,
+MT1105,Pre-Calculus (with MATLAB),100,C2,Faculty of Computational Science & Informatics,Mathematics & Sciences,No,All BSC programmes,1,4,2+2,4,3,Mr. Christian Kojo Akumaglo,Yes,
+MT1112,Essential Mathematics for Business (With MATLAB),100,C2,Faculty of Computational Science & Informatics,Mathematics & Sciences,No,"BBA-AC, BBA-BF, BBA-EP, BBA-HR, BBA-MK, BA-AP, BA-JM",1,3,3,3,3,Dr. Salifu Nanga,Yes,
+UC1101,Communication Skills,100,C2,University-Wide / General Education,University Core,Yes,All programmes,2,3,3,6,3,Mrs. Diana McBagonluri,Yes,"Sections: Group A, Group B"
+UC1102,French Language,100,C2,University-Wide / General Education,University Core,Yes,All programmes,2,3,3,6,3,Mrs. Ramael Darko,Yes,"Sections: Group A, Group B"
+UC1103,Fundamentals of Innovation and Entrepreneurship (FIE) Seminar I,100,C2,University-Wide / General Education,University Core,Yes,All programmes,2,2,2,4,0,Mr. Emmanuel Kwame Yeboah,Yes,"Sections: Group A, Group B"
+UC1104,Introduction to Programming with Python,100,C2,University-Wide / General Education,University Core,Yes,All programmes,2,4,2+2,8,3,Mr. Julius Kwaku Amegadzie,Yes,"Sections: Group A, Group B"
+UC1105,Technology and Society,100,C2,University-Wide / General Education,University Core,Yes,All programmes,2,3,3,6,2,Mr. Julius Kwaku Amegadzie; Dr. Lucy Agyepong,Yes,"Co-teaching. Sections: Group A, Group B"
+IT1232/IE2260,Database Concepts and Technologies/Data Management for Industrial and Systems Engineers,100; 200,C1,Faculty of Computational Science & Informatics; Faculty of Engineering,"Informatics; Mechanical, Industrial & Systems Engineering",No,BSC-IT (L100); BSC-IE (L200),1,4,2+2,4,3,Mr. Charles Jnr. Asiedu,Yes,"Cross-level: IT is Level 100, IE is Level 200"
+AC/BF/EP/MK2254,Data Analysis For Decision Making,200,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,"BBA-AC, BBA-BF, BBA-EP, BBA-MK",1,3,3,3,3,Dr. Salifu Nanga,Yes,
+AC2232/BF2232,Cost and Management Accounting,200,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,"BBA-AC, BBA-BF",1,3,3,3,3,Dr Frank Boakye,Yes,
+AC2234,Financial Accounting II,200,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BBA-AC,1,3,3,3,3,Dr Felix Kwame Nyarko,Yes,
+AC2246,Software Applications in Finance,200,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,"BBA-AC, BBA-BF",1,3,3,3,,Mr Robert Nubukey,Yes,
+AI/IT2235,Computer Architecture and Organisation,200,,Faculty of Computational Science & Informatics,Computational Sciences; Informatics,No,"BSC-IT, BSC-AI",1,4,2+2,4,3,Miss Ellen Akongwin Abanga,Yes,Group A
+AI2125,AI: Representation and Problem-Solving,200,,Faculty of Computational Science & Informatics,Computational Sciences,No,BSC-AI,1,4,2+2,4,3,Dr. Enoch Sakyi-Yeboah,Yes,
+AI2236,Design and Analysis of Algorithms,200,,Faculty of Computational Science & Informatics,Computational Sciences,No,BSC-AI,1,4,2+2,4,3,Dr. Navel Sharma,Yes,
+AI2247,Signals and Systems,200,,Faculty of Computational Science & Informatics,Computational Sciences,No,BSC-AI,0,0,0,0,3,,No,Listed in FET Subjects_List; no scheduled activity slots in timetable
+AI2248,AI and Internet of Things,200,,Faculty of Computational Science & Informatics,Computational Sciences,No,BSC-AI,1,4,2+2,4,2,Mr. Kwesi Mensah Crankson,Yes,
+AP/JM2223,Public Speaking Techniques,200,,Faculty of Business Administration & Communication Arts,Communication Arts,No,"BA-AP, BA-JM",1,3,3,3,3,Mrs. Diana McBagonluri,Yes,
+AP/JM2228,Theories of Communication,200,,Faculty of Business Administration & Communication Arts,Communication Arts,No,"BA-AP, BA-JM",1,3,3,3,3,Dr. Ransford Antwi,Yes,
+AP2222,Case Studies in Strategic Communication,200,,Faculty of Business Administration & Communication Arts,Communication Arts,No,BA-AP,1,3,3,3,3,Miss Ruth Bazing,Yes,
+AP2273,Consumer Preference and Behaviour,200,,Faculty of Business Administration & Communication Arts,Communication Arts,No,"BBA-EP, BBA-MK, BA-AP",1,3,3,3,3,Miss. Mawunya Akosua Gyamfi,Yes,
+BE2281,Human Anatomy and Physiology,200,,Faculty of Engineering,Biomedical Engineering,No,BSC-BE,1,4,2+2,4,3,Dr. Hephzi Tagoe,Yes,
+BE2283,Introduction to Organic Chemistry,200,,Faculty of Engineering,Biomedical Engineering,No,BSC-BE,1,4,2+2,4,,Mr Louis Darko,Yes,
+BF2240,Banking Operations and Management,200,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BBA-BF,1,3,3,3,3,Dr Ernest Owusu Kwabena,Yes,
+BF2244,Economics of International Trade,200,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BBA-BF,1,3,3,3,3,Dr Joseph Kwasi Asafo,Yes,
+CE/CS2235,Computer Architecture and Organisation,200,,Faculty of Engineering; Faculty of Computational Science & Informatics,"Electrical, Electronics & Computer Engineering; Computational Sciences",No,"BSC-CS, BSC-CE",1,4,2+2,4,3,Miss Ellen Akongwin Abanga,Yes,Group B
+CE2140,Computer Systems Engineering,200,,Faculty of Engineering,"Electrical, Electronics & Computer Engineering",No,BSC-CE,1,4,2+2,4,3,Mr. Fredrick Boafo,Yes,
+CS/IT2238,Programming with Java,200,,Faculty of Computational Science & Informatics,Computational Sciences; Informatics,No,"BSC-IT, BSC-CS",1,4,2+2,4,3,Mr. Mike Kelly,Yes,
+CS2236,Data Structures and Algorithms,200,,Faculty of Computational Science & Informatics,Computational Sciences,No,BSC-CS,1,4,2+2,4,3,Dr. Navel Sharma,Yes,
+CW200,Career Workshop,200,,University-Wide / General Education,Career Services,Yes,All programmes,2,2,2,4,,Mr. Emmanuel Woyome,Yes,"Sections: Group A, Group B"
+EC/EE2245,Electrical Machines,200,,Faculty of Engineering,"Electrical, Electronics & Computer Engineering",No,"BSC-EE, BSC-EC",1,4,2+2,4,3,Mr. Abdul Razak Sulemana,Yes,
+EE2247,Introduction to Contemporary Electric Power Systems,200,,Faculty of Engineering,"Electrical, Electronics & Computer Engineering",No,BSC-EE,1,4,2+2,4,3,Dr. Oscar Amponsah-Abu,Yes,
+EP2255,Entrepreneurial Selling,200,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,"BBA-EP, BBA-MK",1,3,3,3,3,Mr Kwesi Benyi,Yes,
+EP2259,Enterprise Development I,200,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BBA-EP,1,3,3,3,3,Ms Antoinette Gabrah,Yes,
+HR/MK/EP2257,International Entrepreneurship,200,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,"BBA-EP, BBA-HR, BBA-MK",1,3,3,3,3,Mr Kwesi Benyi,Yes,
+HR2260,Human Resource Planning,200,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BBA-HR,1,3,3,3,3,Dr Rita Boateng,Yes,
+HR2261,Introduction to Public Administration,200,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BBA-HR,1,3,3,3,3,Mr. David Agyeman Duah,Yes,
+HR2262,Labour Economics,200,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BBA-HR,1,3,3,3,3,Mr. Eugene Bawelle,Yes,
+IT2232,System Analysis and Design,200,,Faculty of Computational Science & Informatics,Informatics,No,BSC-IT,1,4,2+2,4,3,Mr. Joseph Danso,Yes,
+IT2239,Web Technologies and Development,200,,Faculty of Computational Science & Informatics,Informatics,No,BSC-IT,1,4,2+2,4,,Mr. Arnold Sylvian Kimkpe,Yes,
+JM2225,Newswriting and Reporting,200,,Faculty of Business Administration & Communication Arts,Communication Arts,No,BA-JM,1,3,3,3,3,Dr. Ebo Afful,Yes,
+JM2226,Photojournalism and Narrative,200,,Faculty of Business Administration & Communication Arts,Communication Arts,No,BA-JM,1,3,3,3,3,Mr. Michael Yamoah,Yes,
+JM2227,Print Journalism,200,,Faculty of Business Administration & Communication Arts,Communication Arts,No,BA-JM,1,3,3,3,3,Mr. Michael Yamoah,Yes,
+ME/IE2271,Manufacturing Processes I,200,,Faculty of Engineering,"Mechanical, Industrial & Systems Engineering",No,"BSC-ME, BSC-IE",1,4,2+2,4,3,Dr. Danyuo Yiporo,Yes,
+ME/RE2270,Fluid Mechanics,200,,Faculty of Engineering,"Mechanical, Industrial & Systems Engineering",No,"BSC-ME, BSC-RE",1,4,2+2,4,3,Mr. John Yirijor,Yes,
+ME2272,Mechanics of Machines I,200,,Faculty of Engineering,"Mechanical, Industrial & Systems Engineering",No,BSC-ME,1,4,2+2,4,3,Prof. Christian Dagadu,Yes,
+MK2274,Customer Relationship Management,200,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BBA-MK,1,3,3,3,3,Dr Rita Boateng,Yes,
+MT2202,Applied Linear Algebra (with MATLAB),200,,Faculty of Computational Science & Informatics,Mathematics & Sciences,No,"BSC-CS, BSC-EE, BSC-ME, BSC-RE, BSC-CE, BSC-AI, BSC-BE, BSC-EC, BSC-IE",2,4,2+2,8,3,Mr. Christian Kojo Akumaglo,Yes,"Sections: Group A, Group B"
+MT2204,Probability Statistics and Reliability (with MATLAB),200,,Faculty of Computational Science & Informatics,Mathematics & Sciences,No,All BSC programmes,3,4,2+2,12,3,Mr. Godfred Badu; Mr. Ignatius Nyendah,Yes,"Sections: Group A (IT, AI), Group B (CE, CS), Group C (EE, ME, RE, CE, BE, EC, IE)"
+RE2221,Unified Robotics I: Actuation,200,,Faculty of Engineering,"Mechanical, Industrial & Systems Engineering",No,BSC-RE,1,4,2+2,4,3,Dr. Samiru Alhassan,Yes,
+RE2222/BE2249,Analogue Digital Electronics and Linear Integrated Circuits/Analogue and Digital Electronics,200,,Faculty of Engineering,"Mechanical, Industrial & Systems Engineering; Biomedical Engineering",No,"BSC-RE, BSC-BE",1,4,2+2,4,3,Dr. Paul Obeng,Yes,
+UC2201,African Studies,200,,University-Wide / General Education,University Core,Yes,All programmes,2,2,2,4,2,Dr. Ransford Antwi; Mr. David Agyeman Duah,Yes,"Marked UNIVERSAL in timetable. Sections: Group A, Group B"
+UC2202,Fundamentals of Innovation and Entrepreneurship (FIE) II,200,,University-Wide / General Education,University Core,Yes,All programmes,2,2,2,4,2,Mr. Emmanuel Kwame Yeboah,Yes,"Sections: Group A, Group B"
+EE3145/CE2250,Digital Systems Design,200; 300,,Faculty of Engineering,"Electrical, Electronics & Computer Engineering",No,BSC-CE (L200); BSC-EE (L300),1,4,2+2,4,3,Dr. Oscar Amponsah-Abu,Yes,"Cross-level: CE is Level 200, EE is Level 300"
+AI1125/BE2282/CE4143,Introduction to Artificial Intelligence and Robotics/Introduction to Artificial Intelligence,200; 400,,Faculty of Computational Science & Informatics; Faculty of Engineering,"Computational Sciences; Biomedical Engineering; Electrical, Electronics & Computer Engineering",No,BSC-BE (L200); BSC-CE (L400),1,4,2+2,4,3,Prof. Michael Awaah,Yes,"Cross-level: BE is Level 200, CE is Level 400"
+AC3232,Auditing and Assurance,300,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BBA-AC,1,3,3,3,,Mr George Boateng,Yes,
+AC3236,Financial Reporting II,300,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,"BBA-AC, BBA-BF",1,3,3,3,3,Dr Felix Kwame Nyarko,Yes,
+AC3237,Public Sector Accounting,300,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BBA-AC,1,3,3,3,3,Mr George Boateng,Yes,
+AI3225,Computational Neural Networks,300,,Faculty of Computational Science & Informatics,Computational Sciences,No,BSC-AI,0,0,0,0,3,,No,Listed in FET Subjects_List; no scheduled activity slots in timetable
+AI3227,Natural Language Processing,300,,Faculty of Computational Science & Informatics,Computational Sciences,No,BSC-AI,1,4,2+2,4,3,Mr. Godwin Ntow Danso,Yes,
+AI3238/CS3238/IT3238,Research Methods in Computing,300,,Faculty of Computational Science & Informatics,Computational Sciences; Informatics,No,"BSC-IT, BSC-CS, BSC-AI",2,4,2+2,8,3,Dr. Ali Abubakar,Yes,"Sections: Group A (CS), Group B (IT, AI)"
+AP/JM3226,Collaborative Communication,300,,Faculty of Business Administration & Communication Arts,Communication Arts,No,"BA-AP, BA-JM",1,3,3,3,3,Miss Ruth Bazing,Yes,
+AP3220,Account and Media Planning,300,,Faculty of Business Administration & Communication Arts,Communication Arts,No,BA-AP,1,3,3,3,3,Mr. Nana Kojo Dadzie,Yes,
+AP3222,Corporate Social Responsibility,300,,Faculty of Business Administration & Communication Arts,Communication Arts,No,BA-AP,1,3,3,3,,Mr. Nana Kojo Dadzie,Yes,
+AP3223,Social Media and Online Communities,300,,Faculty of Business Administration & Communication Arts,Communication Arts,No,BA-AP,1,3,3,3,3,Mrs. Afi Agudetse,Yes,
+BE3281,Biomaterials,300,,Faculty of Engineering,Biomedical Engineering,No,BSC-BE,1,4,2+2,4,3,Dr. Danyuo Yiporo,Yes,
+BE3282,Biomedical Imaging and Sensing,300,,Faculty of Engineering,Biomedical Engineering,No,BSC-BE,1,4,2+2,4,3,Mr. Jacob Quarshie,Yes,
+BE3283,Sensors and Bioinstrumentation II,300,,Faculty of Engineering,Biomedical Engineering,No,BSC-BE,1,4,2+2,4,,Mr. Jacob Quarshie,Yes,
+BE3299,Research Methodology,300,,Faculty of Engineering,Biomedical Engineering,No,BSC-BE,1,4,2+2,4,3,Dr. Hephzi Tagoe,Yes,
+BF3240,Credit Policy and Treasury Management,300,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BBA-BF,1,3,3,3,3,Dr Ernest Owusu Kwabena,Yes,
+BF3241,Theory of Investments,300,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BBA-BF,1,3,3,3,3,Dr Ernest Owusu Kwabena,Yes,
+CE/EC/BE/RE3256/AI3156,Digital Signal Processing,300,,Faculty of Engineering; Faculty of Computational Science & Informatics,"Electrical, Electronics & Computer Engineering; Biomedical Engineering; Mechanical, Industrial & Systems Engineering; Computational Sciences",No,"BSC-RE, BSC-CE, BSC-AI, BSC-BE, BSC-EC",1,4,2+2,4,3,Dr. Isaac Nyantakyi,Yes,
+CE/EE/EC/ME/RE3245,Automatic Control Systems,300,,Faculty of Engineering,"Electrical, Electronics & Computer Engineering; Mechanical, Industrial & Systems Engineering",No,"BSC-EE, BSC-ME, BSC-RE, BSC-CE, BSC-BE, BSC-EC, BSC-IE",1,4,2+2,4,3,Dr. Stephen Armah,Yes,
+CE/EE/ME3273,Mechatronics,300,,Faculty of Engineering,"Electrical, Electronics & Computer Engineering; Mechanical, Industrial & Systems Engineering",No,"BSC-EE, BSC-ME, BSC-CE",1,4,2+2,4,3,Mr. Michael Mensah,Yes,
+CE/EE/RE3247,Embedded Systems,300,,Faculty of Engineering,"Electrical, Electronics & Computer Engineering; Mechanical, Industrial & Systems Engineering",No,"BSC-EE, BSC-RE, BSC-CE",1,4,2+2,4,3,Dr. Paul Obeng,Yes,
+CS3231,Computer Graphics and Multimedia Systems,300,,Faculty of Computational Science & Informatics,Computational Sciences,No,BSC-CS,1,4,2+2,4,3,Mr. Charles Jnr. Asiedu,Yes,Group B
+CS3236,Distributed Computing,300,,Faculty of Computational Science & Informatics,Computational Sciences,No,BSC-CS,1,4,2+2,4,3,Mr. Fredrick Boafo,Yes,
+CS3237,Principles of Compiler Design,300,,Faculty of Computational Science & Informatics,Computational Sciences,No,BSC-CS,1,4,2+2,4,3,Dr. Ali Abubakar,Yes,
+CS3239/IT3239/CE3239,Software Engineering,300,,Faculty of Computational Science & Informatics; Faculty of Engineering,"Computational Sciences; Informatics; Electrical, Electronics & Computer Engineering",No,"BSC-CS, BSC-CE",1,4,2+2,4,3,Mr. Joseph Danso,Yes,
+CW300,Career Workshop,300,,University-Wide / General Education,Career Services,Yes,"BBA-AC, BBA-BF, BBA-EP, BBA-HR, BBA-MK, BA-AP, BA-JM, BSC-IT, BSC-CS, BSC-EE, BSC-ME, BSC-RE, BSC-CE, BSC-AI, BSC-BE, BSC-EC",2,2,2,4,,Mr. Emmanuel Woyome,Yes,"Sections: Group A, Group B"
+EE3246,Electric Power Generation Transmission and Distribution,300,,Faculty of Engineering,"Electrical, Electronics & Computer Engineering",No,BSC-EE,1,4,2+2,4,3,Mr. Abdul Razak Sulemana,Yes,
+EE3257,Principles of Communication Systems,300,,Faculty of Engineering,"Electrical, Electronics & Computer Engineering",No,BSC-EE,1,4,2+2,4,3,Dr. Isaac Nyantakyi,Yes,
+EP3251,Achieving Effective Operations,300,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BBA-EP,1,3,3,3,3,Dr Frank Boakye,Yes,
+EP3259,Enterprise Development II,300,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BBA-EP,1,3,3,3,3,Ms Antoinette Gabrah,Yes,
+GB3212,Business Law,300,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,"BBA-EP, BBA-HR, BBA-MK",1,3,3,3,3,Ms Stella Dankyi,Yes,
+GB3213,Business Research Methods,300,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,All BBA programmes,1,3,3,3,3,Dr Francis Kuma,Yes,
+GB3217,Project Management with Risk Analysis,300,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,"BBA-AC, BBA-BF, BBA-HR, BBA-MK",1,3,3,3,3,Dr Joseph Kwasi Asafo,Yes,
+GB3222,Company Law,300,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,"BBA-AC, BBA-BF",1,3,3,3,3,Ms Stella Dankyi,Yes,
+GE3205,Project Management Engineering Economics and Risk Analysis,300,,Faculty of Engineering,General Engineering,No,All BSC programmes,1,4,2+2,4,3,Dr. Raymond Dumeh,Yes,
+HR3265,Performance and Compensation Management,300,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BBA-HR,1,3,3,3,3,Ms. Abigail Awuah,Yes,
+HR3267,Strategic Human Resource Management,300,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BBA-HR,1,3,3,3,3,Ms. Abigail Awuah,Yes,
+IT3230,Cloud Computing,300,,Faculty of Computational Science & Informatics,Informatics,No,BSC-IT,1,4,2+2,4,3,Mr. Godwin Ntow Danso,Yes,
+IT3231,Computer Graphics and Multimedia Systems,300,,Faculty of Computational Science & Informatics,Informatics,No,BSC-IT,1,4,2+2,4,3,Mr. Charles Jnr. Asiedu,Yes,Group A
+IT3232,Cybersecurity,300,,Faculty of Computational Science & Informatics,Informatics,No,BSC-IT,1,4,2+2,4,3,Dr. Muhammed Siraj,Yes,
+IT3233,Multimedia Systems,300,,Faculty of Computational Science & Informatics,Informatics,No,BSC-IT,1,4,2+2,4,3,Mr. Fredrick Boafo,Yes,
+JM3225,Broadcast Journalism 2: Television,300,,Faculty of Business Administration & Communication Arts,Communication Arts,No,BA-JM,1,3,3,3,3,Miss Ruth Bazing,Yes,
+JM3227,Development Communication,300,,Faculty of Business Administration & Communication Arts,Communication Arts,No,BA-JM,1,3,3,3,3,Dr. Ebo Afful,Yes,
+JM3228,Investigative Journalism,300,,Faculty of Business Administration & Communication Arts,Communication Arts,No,BA-JM,1,3,3,3,3,Dr. Ebo Afful,Yes,
+JM3229,Special Topics in Journalism and Mass Communication,300,,Faculty of Business Administration & Communication Arts,Communication Arts,No,BA-JM,1,3,3,3,,Mrs. Ramael Darko,Yes,
+ME3270,Applied Hydraulics and Pneumatics,300,,Faculty of Engineering,"Mechanical, Industrial & Systems Engineering",No,BSC-ME,1,4,2+2,4,3,Prof. Christian Dagadu,Yes,
+ME3271,Gas Dynamics and Jet Propulsion,300,,Faculty of Engineering,"Mechanical, Industrial & Systems Engineering",No,BSC-ME,1,4,2+2,4,3,Prof. B. J. B. Nyarko,Yes,
+ME3272,Internal Combustion Engines and Steam Turbines,300,,Faculty of Engineering,"Mechanical, Industrial & Systems Engineering",No,BSC-ME,1,4,2+2,4,3,Prof. Christian Dagadu,Yes,
+MK/EP3253,Creating Value through Innovation,300,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,"BBA-EP, BBA-MK",1,3,3,3,3,Mr Kwesi Benyi,Yes,
+MK3274,Digital Marketing Communications Strategy II,300,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,"BBA-MK, BA-AP",1,3,3,3,3,Dr George Asamoah,Yes,
+MK3276,Marketing Career In Practice,300,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BBA-MK,1,3,3,3,3,Prof. George Amoako,Yes,
+RE3222,Machines and Drives,300,,Faculty of Engineering,"Mechanical, Industrial & Systems Engineering",No,BSC-RE,1,4,2+2,4,3,Mr. Abdul Razak Sulemana,Yes,
+RE3223,Unified Robotics III: Manipulation,300,,Faculty of Engineering,"Mechanical, Industrial & Systems Engineering",No,BSC-RE,1,4,2+2,4,3,Dr. Samiru Alhassan,Yes,
+AI3226/RE4123,Computer Vision,300; 400,,Faculty of Computational Science & Informatics; Faculty of Engineering,"Computational Sciences; Mechanical, Industrial & Systems Engineering",No,BSC-AI (L300); BSC-RE (L400),1,4,2+2,4,3,Mr Kwesi Cobbinah,Yes,"Cross-level: AI is Level 300, RE is Level 400"
+CS/IT4232/RE3228,Machine Learning,300; 400,,Faculty of Computational Science & Informatics; Faculty of Engineering,"Computational Sciences; Informatics; Mechanical, Industrial & Systems Engineering",No,BSC-RE (L300); BSC-IT (L400); BSC-CS (L400),1,4,2+2,4,3,Mr. Ishaya Jeremiah Ayock,Yes,"Cross-level: RE is Level 300, IT and CS are Level 400"
+AC/AP/HR/MK4255,Social Entrepreneurship,400,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship; Communication Arts,No,"BBA-AC, BBA-BF, BBA-EP, BBA-HR, BBA-MK, BA-AP, BA-JM",1,3,3,3,,Dr Mark Tampuri,Yes,Code written 'AC/AP/HR/MK 4255' in timetable
+AC4235,Forensic Accounting,400,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BBA-AC,1,3,3,3,2,Mr George Boateng,Yes,
+AC4242,Corporate Finance,400,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,"BBA-AC, BBA-BF",1,3,3,3,3,Dr Mark Tampuri,Yes,
+AC4244,Financial Risk Management,400,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,"BBA-AC, BBA-BF",1,3,3,3,3,Mr Robert Nubukey,Yes,
+AI4225,Advanced Data Analytics,400,,Faculty of Computational Science & Informatics,Computational Sciences,No,BSC-AI,1,4,2+2,4,3,Dr. Salifu Nanga,Yes,
+AI4226,Intermediate Deep Learning,400,,Faculty of Computational Science & Informatics,Computational Sciences,No,BSC-AI,1,4,2+2,4,3,Mr Kwesi Cobbinah,Yes,
+AI4227,Design of Artificial Intelligence Products,400,,Faculty of Computational Science & Informatics,Computational Sciences,No,BSC-AI,1,4,2+2,4,3,Dr. Armstrong Aboah,Yes,
+AI4293/CS4293/IT4293,Project Phase II,400,,Faculty of Computational Science & Informatics,Computational Sciences; Informatics,No,"BSC-AI, BSC-CS, BSC-IT",0,0,0,0,3,,No,Listed in FET Subjects_List; no scheduled activity slots in timetable
+BE/CE/EE/ME/RE,Project Phase II,400,,Faculty of Engineering,"Biomedical Engineering; Electrical, Electronics & Computer Engineering; Mechanical, Industrial & Systems Engineering",No,"BSC-BE, BSC-CE, BSC-EE, BSC-ME, BSC-RE",0,0,0,0,,,No,Listed in FET Subjects_List without 4293 suffix; no scheduled activity slots in timetable
+BE/CE4251,Real Time Signal Processing,400,,Faculty of Engineering,"Biomedical Engineering; Electrical, Electronics & Computer Engineering",No,"BSC-CE, BSC-BE",1,4,2+2,4,3,Dr. Michael Gyan,Yes,
+BE4281,Advances in Imaging Technologies: Neuroimaging,400,,Faculty of Engineering,Biomedical Engineering,No,BSC-BE,1,4,2+2,4,3,Mr Louis Darko; Mr. Jacob Quarshie,Yes,Co-teaching
+BE4282,Medical Image Processing,400,,Faculty of Engineering,Biomedical Engineering,No,BSC-BE,1,4,2+2,4,3,Mr. Emmanuel Prah,Yes,
+CE/EE4248,Green Electronics,400,,Faculty of Engineering,"Electrical, Electronics & Computer Engineering",No,"BSC-EE, BSC-CE",1,4,2+2,4,3,Dr. Michael Gyan,Yes,Minor: Renewable Energy Systems
+CE/ME/RE4276,Modelling and Analysis of Mechatronic Systems,400,,Faculty of Engineering,"Electrical, Electronics & Computer Engineering; Mechanical, Industrial & Systems Engineering",No,"BSC-ME, BSC-RE, BSC-CE",1,4,2+2,4,3,Dr. Stephen Armah,Yes,
+CE4143/CS4241/IT4230,Introduction to Artificial Intelligence/Artificial Intelligence,400,,Faculty of Engineering; Faculty of Computational Science & Informatics,"Electrical, Electronics & Computer Engineering; Computational Sciences; Informatics",No,"BSC-IT, BSC-CS, BSC-CE",1,4,2+2,4,3,Mr. Godwin Ntow Danso,Yes,
+CE4256,Remote Sensing,400,,Faculty of Engineering,"Electrical, Electronics & Computer Engineering",No,BSC-CE,1,4,2+2,4,3,Mr Ohene Asa Bosompem,Yes,Minor: Telecom
+CE4258,Telecommunications Systems Modelling and Simulation,400,,Faculty of Engineering,"Electrical, Electronics & Computer Engineering",No,BSC-CE,1,4,2+2,4,3,Dr. Isaac Nyantakyi,Yes,
+CS4237,Data Mining and Warehousing,400,,Faculty of Computational Science & Informatics,Computational Sciences,No,BSC-CS,1,4,2+2,4,3,Mr. Kwesi Mensah Crankson,Yes,
+CS4238/IT4238,Mobile Computing,400,,Faculty of Computational Science & Informatics,Computational Sciences; Informatics,No,"BSC-IT, BSC-CS",1,4,2+2,4,3,Mr. Joseph Danso,Yes,
+CS4239,TCP/IP Design and Implementation,400,,Faculty of Computational Science & Informatics,Computational Sciences,No,BSC-CS,1,4,2+2,4,3,Dr. Grace Oletu,Yes,
+CW400,Career Workshop,400,,University-Wide / General Education,Career Services,Yes,"BBA-AC, BBA-BF, BBA-EP, BBA-HR, BBA-MK, BA-AP, BSC-IT, BSC-CS, BSC-EE, BSC-ME, BSC-RE, BSC-CE, BSC-AI, BSC-BE",2,2,2,4,,Mr. Emmanuel Woyome,Yes,"Sections: Group A, Group B"
+EE4246,Electrical Power Systems Analysis and Design,400,,Faculty of Engineering,"Electrical, Electronics & Computer Engineering",No,BSC-EE,1,4,2+2,4,3,Mr. Bismark Budu,Yes,Minor: Power Systems Engineering
+EE4247,Energy Management for a Sustainable Future,400,,Faculty of Engineering,"Electrical, Electronics & Computer Engineering",No,BSC-EE,1,4,2+2,4,3,Mr. Bismark Budu,Yes,
+EE4250,Power System Protection and Switchgear,400,,Faculty of Engineering,"Electrical, Electronics & Computer Engineering",No,BSC-EE,1,4,2+2,4,3,Mr. Bismark Budu,Yes,Minor: Power System Engineering
+EP4253,Global Planning and Logistics,400,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BBA-EP,1,3,3,3,3,Dr Joseph Kwasi Asafo,Yes,
+EP4259,Enterprise Development IV,400,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BBA-EP,1,3,3,3,3,Ms Antoinette Gabrah,Yes,
+GB4211,Sustainable Strategic Management,400,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,All BBA programmes,1,3,3,3,3,Dr Francis Kuma,Yes,
+GE4205,Environmental Science and Engineering,400,,Faculty of Engineering,General Engineering,No,"BSC-EE, BSC-ME, BSC-RE, BSC-CE, BSC-BE, BSC-EC",1,4,2+2,4,3,Mr Ohene Asa Bosompem,Yes,
+GE4206,Professional Ethics and Values,400,,Faculty of Engineering,General Engineering,No,All BSC programmes,2,4,2+2,8,3,Dr. Raymond Dumeh,Yes,"Sections: Group A (IT, AI, CS), Group B (rest of BSC)"
+HR4263,International HRM,400,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BBA-HR,1,3,3,3,3,Ms. Abigail Awuah,Yes,
+HR4265,Public Sector HRM,400,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BBA-HR,1,3,3,3,3,Miss. Mawunya Akosua Gyamfi,Yes,
+IT4231,Internet of Things (IoT),400,,Faculty of Computational Science & Informatics,Informatics,No,BSC-IT,1,4,2+2,4,3,Mr. Kwesi Mensah Crankson,Yes,
+IT4233,Wireless Networks,400,,Faculty of Computational Science & Informatics,Informatics,No,BSC-IT,1,4,2+2,4,3,Dr. Grace Oletu,Yes,
+JM/AP4221,Contemporary Issues and Practice in Journalism and PR,400,,Faculty of Business Administration & Communication Arts,Communication Arts,No,"BA-AP, BA-JM",1,3,3,3,3,Miss Ruth Bazing,Yes,
+JM/AP4225,Advanced Writing for Professional Communicators,400,,Faculty of Business Administration & Communication Arts,Communication Arts,No,"BA-AP, BA-JM",1,3,3,3,3,Dr. Ebo Afful,Yes,
+JM/AP4227,Documentary Storytelling,400,,Faculty of Business Administration & Communication Arts,Communication Arts,No,"BA-AP, BA-JM",1,3,3,3,3,Mr. Godfred Mensah,Yes,
+JM/AP4298,Project II,400,,Faculty of Business Administration & Communication Arts,Communication Arts,No,"BA-JM, BA-AP",0,0,0,0,3,,No,Listed in FET Subjects_List; no scheduled activity slots in timetable
+ME/IE/RE4293,Project Phase II,400,,Faculty of Engineering,"Mechanical, Industrial & Systems Engineering",No,"BSC-ME, BSC-IE, BSC-RE",0,0,0,0,3,,No,Listed in FET Subjects_List; no scheduled activity slots in timetable
+ME4172,Design of Jigs Fixtures and Tools,400,,Faculty of Engineering,"Mechanical, Industrial & Systems Engineering",No,BSC-ME,1,4,2+2,4,3,Mr. Julian Bennett,Yes,Minor: Mechanical Design
+ME4274,Maintenance Engineering,400,,Faculty of Engineering,"Mechanical, Industrial & Systems Engineering",No,BSC-ME,1,4,2+2,4,3,Dr. Raymond Dumeh,Yes,
+MK4273,International Marketing,400,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,BBA-MK,1,3,3,3,3,Dr George Asamoah,Yes,
+MK4277,Sustainable Marketing,400,,Faculty of Business Administration & Communication Arts,Business Administration and Entrepreneurship,No,"BBA-EP, BBA-MK",1,3,3,3,3,Miss. Mawunya Akosua Gyamfi,Yes,

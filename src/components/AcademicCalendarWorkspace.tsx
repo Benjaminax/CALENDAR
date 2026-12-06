@@ -10,6 +10,7 @@ import {
   getCalendarEntryKey,
   getSemesterCalendarKey,
   parseCalendarSpreadsheet,
+  academicYearOptions,
 } from "../lib/academicCalendar";
 
 type ViewerAudience = Exclude<CalendarAudience, "All">;
@@ -63,7 +64,7 @@ function CalendarEntries({
             {entry.description && <p>{entry.description}</p>}
             <small>
               {formatEntryTime(entry)} · {entry.audience === "All" ? "Everyone" : entry.audience}
-              {entry.source === "holiday-library" ? " · Ghana public holiday" : ""}
+              {entry.source === "holiday-library" ? " · Upcoming event" : ""}
             </small>
           </div>
           {onRemove && entry.source === "admin" && (
@@ -95,7 +96,7 @@ export function AcademicCalendarView({
       <header className="academic-calendar-panel-header">
         <div>
           <span className="academic-calendar-eyebrow">ACADEMIC CALENDAR</span>
-          <h2>Holidays, breaks &amp; events</h2>
+          <h2>Upcoming events, breaks &amp; schedule</h2>
         </div>
         <span className="academic-calendar-term">
           {calendar.semester} · {calendar.academicYear}
@@ -318,12 +319,18 @@ export function AcademicCalendarManager({
           <label>
             <span>Academic year</span>
             <input
+              list="academic-year-options"
               value={draft.academicYear}
               onChange={(event) => setDraft({ ...draft, academicYear: event.target.value })}
-              placeholder="2026/27"
+              placeholder="2025/26"
               pattern="\d{4}/\d{2}"
               required
             />
+            <datalist id="academic-year-options">
+              {academicYearOptions.map((yr) => (
+                <option key={yr} value={yr} />
+              ))}
+            </datalist>
           </label>
           <label>
             <span>Semester</span>
@@ -368,7 +375,7 @@ export function AcademicCalendarManager({
         <header className="academic-calendar-panel-header">
           <div>
             <span className="academic-calendar-eyebrow">SPREADSHEET IMPORT</span>
-            <h2>Import holidays, breaks &amp; events</h2>
+            <h2>Import upcoming events, breaks &amp; schedule</h2>
           </div>
           <button type="button" className="academic-calendar-secondary" onClick={downloadTemplate}>
             Download CSV template
@@ -481,7 +488,7 @@ export function AcademicCalendarManager({
         <header className="academic-calendar-panel-header">
           <div>
             <span className="academic-calendar-eyebrow">SEMESTER SCHEDULE</span>
-            <h2>Holidays, breaks &amp; events</h2>
+            <h2>Upcoming events, breaks &amp; schedule</h2>
           </div>
           <span className="academic-calendar-count">{entries.length} items</span>
         </header>

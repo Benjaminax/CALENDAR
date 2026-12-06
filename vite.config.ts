@@ -1,4 +1,4 @@
-import { defineConfig, type HtmlTagDescriptor, type Plugin } from "vite";
+import { defineConfig, loadEnv, type HtmlTagDescriptor, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import fs from "node:fs";
@@ -8,6 +8,14 @@ import siteConfiguration from "./.figma/make/site.json";
 
 // Vite config — https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), "");
+  if (env.MONGODB_URI && !process.env.MONGODB_URI) {
+    process.env.MONGODB_URI = env.MONGODB_URI;
+  }
+  if (env.MONGODB_DB && !process.env.MONGODB_DB) {
+    process.env.MONGODB_DB = env.MONGODB_DB;
+  }
+
   // .figma/make/deploy-preview passes `--mode development` for cached-preview builds.
   const emitSourcemaps = mode === "development";
 
@@ -20,6 +28,7 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       tailwindcss(),
+      mongoWorkspaceDevPlugin(),
       figmaSiteConfiguration(siteConfiguration),
       figmaErrorOverlayReplay(),
       figmaReactRefreshBoundaryFallback(),
@@ -486,6 +495,41 @@ function figmaLinkedPackageSourcemaps(): Plugin {
       });
       delete map.sourceRoot;
       return { code: code.replace(sourceMappingUrl, ""), map };
+    },
+  };
+}
+
+function mongoWorkspaceDevPlugin(): Plugin {
+  return {
+    name: "mongo-workspace-dev-api",
+    configureServer(server) {
+      server.middlewares.use("/api/workspace", async (req, res) => {
+        try {
+          const { handleWorkspaceRequest } = await server.ssrLoadModule("/api/workspace.ts");
+          let body: unknown = undefined;
+          if (req.method === "PUT" || req.method === "POST") {
+            const chunks: Buffer[] = [];
+            for await (const chunk of req) {
+              chunks.push(Buffer.from(chunk));
+            }
+            const raw = Buffer.concat(chunks).toString("utf8");
+            body = raw ? JSON.parse(raw) : {};
+          }
+          const result = await handleWorkspaceRequest(req.method || "GET", body);
+          res.statusCode = result.status;
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify(result.payload));
+        } catch (err) {
+          res.statusCode = 500;
+          res.setHeader("Content-Type", "application/json");
+          res.end(
+            JSON.stringify({
+              configured: Boolean(process.env.MONGODB_URI),
+              error: err instanceof Error ? err.message : "Dev API error",
+            }),
+          );
+        }
+      });
     },
   };
 }

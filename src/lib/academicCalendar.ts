@@ -3,6 +3,17 @@ export type CalendarEntryType = "Holiday" | "Mid-semester break" | "Vacate" | "U
 export type CalendarAudience = "All" | "Students" | "Lecturers";
 export type CalendarEntrySource = "admin" | "holiday-library";
 
+export const academicYearOptions: string[] = (() => {
+  const years: string[] = [];
+  const startYear = 2024;
+  // Span 42 academic years into the future (2024/25 up to 2066/67)
+  for (let y = startYear; y <= 2066; y++) {
+    const nextYY = String((y + 1) % 100).padStart(2, "0");
+    years.push(`${y}/${nextYY}`);
+  }
+  return years;
+})();
+
 export interface AcademicCalendarEntry {
   id: string;
   title: string;
@@ -59,6 +70,10 @@ export function createEmptySemesterCalendar(
   };
 }
 
+/**
+ * Calendar records are persisted in IndexedDB for this browser origin only;
+ * they are not synchronized with other users or devices.
+ */
 function openCalendarDatabase(): Promise<IDBDatabase> {
   if (typeof indexedDB === "undefined") {
     return Promise.reject(new Error("This browser does not support a local calendar database."));
@@ -261,8 +276,8 @@ export async function getGhanaPublicHolidays(
         description: /eid|ramadan/i.test(holiday.name)
           ? "Calculated date; check official announcements for lunar calendar updates."
           : holiday.substitute
-            ? "Ghana public holiday (substitute date)."
-            : "Ghana public holiday.",
+            ? "Upcoming event (substitute date)."
+            : "Upcoming event.",
         source: "holiday-library",
       });
     }

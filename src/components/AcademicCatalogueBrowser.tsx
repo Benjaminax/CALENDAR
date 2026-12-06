@@ -7,6 +7,12 @@ const sectionLabels: Record<string, string> = {
   "specialisation-options": "Specialisation option",
 };
 
+const categoryLabels: Record<string, string> = {
+  Man: "Mandatory",
+  Core: "Core",
+  Elec: "Elective",
+};
+
 function formatValue(value: number | null) {
   return value === null ? "—" : value;
 }
@@ -144,7 +150,6 @@ export function AcademicCatalogueBrowser() {
               <th scope="col">Semester</th>
               <th scope="col">L / T / P</th>
               <th scope="col">Credits</th>
-              <th scope="col">Page</th>
             </tr>
           </thead>
           <tbody>
@@ -156,7 +161,9 @@ export function AcademicCatalogueBrowser() {
                   {course.code}
                 </td>
                 <td data-label="Course name">{course.title}</td>
-                <td data-label="Category">{course.category || "—"}</td>
+                <td data-label="Category">
+                  {categoryLabels[course.category] ?? (course.category || "—")}
+                </td>
                 <td data-label="Listing">
                   <span className="academic-catalogue__badge">
                     {sectionLabels[course.section] ?? course.section}
@@ -170,7 +177,6 @@ export function AcademicCatalogueBrowser() {
                   {formatValue(course.practicalHours)}
                 </td>
                 <td data-label="Credits">{formatValue(course.credits)}</td>
-                <td data-label="Page">{course.sourcePage}</td>
               </tr>
             ))}
             {filteredCourses.length === 0 && (

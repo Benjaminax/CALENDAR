@@ -17,6 +17,11 @@ export interface ClassroomTimeConflict<T extends ClassroomScheduleEvent> {
   second: T;
 }
 
+/**
+ * Returns all overlapping uses of a physical room within the same day and semester.
+ * Event spans are half-open slot ranges, so back-to-back classes do not conflict.
+ * Online meetings and events without a room are excluded from room-capacity checks.
+ */
 export function getClassroomTimeConflicts<T extends ClassroomScheduleEvent>(
   events: readonly T[],
   onlineMeetingRoom = "Online Meeting",
@@ -61,6 +66,7 @@ export function getClassroomTimeConflicts<T extends ClassroomScheduleEvent>(
   return conflicts;
 }
 
+/** Returns the first room conflict, or null when the schedule has none. */
 export function findClassroomTimeConflict<T extends ClassroomScheduleEvent>(
   events: readonly T[],
   onlineMeetingRoom = "Online Meeting",
