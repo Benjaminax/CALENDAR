@@ -37,6 +37,7 @@ export default function TimetableAutoGeneratorModal({
   events,
   setEvents,
   currentSemester,
+  academicYear,
   cohortOneEnabled = true,
   cohortTwoEnabled = true,
   onNotify,
