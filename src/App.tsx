@@ -3,7 +3,12 @@ import { createPortal } from "react-dom";
 import { toCanvas } from "html-to-image";
 import readXlsxFile from "read-excel-file/browser";
 import demoTimetableData from "./data/demo-timetable.json";
-import CourseSpreadsheetManager from "./components/CourseSpreadsheetManager";
+import CourseSpreadsheetManager, {
+  CourseLevelSelector,
+  CourseMajorSelector,
+  FacultySearchPicker,
+  getProgrammeListValue,
+} from "./components/CourseSpreadsheetManager";
 import TimetableAutoGeneratorModal from "./components/TimetableAutoGeneratorModal";
 import AcademicRolloverModal from "./components/AcademicRolloverModal";
 import SettingsSpreadsheetUploadCenter from "./components/SettingsSpreadsheetUploadCenter";
@@ -3597,7 +3602,14 @@ function AdminPortal({
     source: "course" | "track-elective";
     title: string;
     faculty: string;
-    major: Programme;
+    isCore: boolean;
+    levels: AcademicLevel[];
+    universal: boolean;
+    programmes: string;
+    electiveTrack: string;
+    weeklyHours: number;
+    roomRequirement: string;
+    groupLecturers: Partial<Record<"Group A" | "Group B", string[]>>;
     semester: "1" | "2";
   } | null>(null);
   const [courseSearch, setCourseSearch] = useState("");
@@ -4428,7 +4440,17 @@ function AdminPortal({
       source,
       title: course.title.replace(/\s*\(Elective\)$/i, ""),
       faculty: course.faculty,
-      major: assignedTrack?.major ?? course.electiveMajor ?? "CS",
+      isCore: course.isCore !== false,
+      levels: getCourseLevels(course).filter(
+        (level): level is AcademicLevel =>
+          level === "100" || level === "200" || level === "300" || level === "400",
+      ),
+      universal: course.universal ?? !course.programmes?.trim(),
+      programmes: course.programmes ?? "",
+      electiveTrack: assignedTrack?.name ?? course.electiveTrack ?? "",
+      weeklyHours: course.lectureHours + course.labHours,
+      roomRequirement: course.roomRequirement ?? "",
+      groupLecturers: course.groupLecturers ?? {},
       semester: semester === 1 ? "1" : "2",
     });
   };
@@ -4439,24 +4461,48 @@ function AdminPortal({
 
     const title = courseEdit.title.trim();
     const facultyName = courseEdit.faculty.trim();
-    if (!title || !facultyName) {
-      showAppNotification("Enter both a course name and lecturer.", "error");
+    if (!title || !facultyName || courseEdit.levels.length === 0) {
+      showAppNotification("Enter a course name, lecturer, and at least one academic level.", "error");
+      return;
+    }
+    if (!courseEdit.isCore && !courseEdit.electiveTrack.trim()) {
+      showAppNotification("Select an elective track for this elective course.", "error");
+      return;
+    }
+    if (!courseEdit.universal && getCourseMajorCodes(courseEdit.programmes, false).length === 0) {
+      showAppNotification("Select at least one major or choose all majors in the selected levels.", "error");
+      return;
+    }
+    if (
+      !courseEdit.isCore &&
+      !safeElectiveTracks.some(
+        (track) =>
+          track.name === courseEdit.electiveTrack.trim() &&
+          (courseEdit.universal ||
+            getCourseMajorCodes(courseEdit.programmes, false).includes(track.major)),
+      )
+    ) {
+      showAppNotification("The selected elective track must match one of the selected majors.", "error");
       return;
     }
 
     const originalCourse = courseEdit.course;
     const courseCode = normalizeCourseIdentifier(originalCourse.code);
-    const isElective =
-      /\(Elective\)/i.test(originalCourse.title) || originalCourse.electiveTrack !== undefined;
+    const isElective = !courseEdit.isCore;
     const nextTitle = isElective ? `${title.replace(/\s*\(Elective\)$/i, "")} (Elective)` : title;
     const nextSemester: 1 | 2 = courseEdit.semester === "1" ? 1 : 2;
-    const assignedTrack = safeElectiveTracks.find((track) =>
+    const previousAssignedTrack = safeElectiveTracks.find((track) =>
       [...track.semester1, ...track.semester2].some(
         (code) => normalizeCourseIdentifier(code) === courseCode,
       ),
     );
-    const currentSemester: 1 | 2 | undefined = assignedTrack
-      ? assignedTrack.semester1.some((code) => normalizeCourseIdentifier(code) === courseCode)
+    const assignedTrack = safeElectiveTracks.find(
+      (track) => track.name === courseEdit.electiveTrack.trim(),
+    );
+    const currentSemester: 1 | 2 | undefined = previousAssignedTrack
+      ? previousAssignedTrack.semester1.some(
+          (code) => normalizeCourseIdentifier(code) === courseCode,
+        )
         ? 1
         : 2
       : undefined;
@@ -4475,7 +4521,20 @@ function AdminPortal({
           return {
             ...event,
             title: updatedTitle,
-            person: facultyName,
+            person:
+              event.group && event.group !== "All"
+                ? courseEdit.groupLecturers[event.group]?.join("; ") || facultyName
+                : facultyName,
+            level: courseEdit.levels[0],
+            levels: courseEdit.levels,
+            major:
+              courseEdit.universal
+                ? "ALL"
+                : (getCourseMajorCodes(courseEdit.programmes, false)[0] ?? event.major),
+            majors: courseEdit.universal
+              ? ["ALL"]
+              : getCourseMajorCodes(courseEdit.programmes, false),
+            span: event.span,
             ...(isElective ? { semester: nextSemester } : {}),
           };
         }),
@@ -4483,7 +4542,11 @@ function AdminPortal({
       if (!eventsUpdated) return;
     }
 
-    if (assignedTrack && currentSemester !== nextSemester) {
+    if (
+      assignedTrack &&
+      (previousAssignedTrack?.name !== assignedTrack.name ||
+        currentSemester !== nextSemester)
+    ) {
       const targetCodes = nextSemester === 1 ? assignedTrack.semester1 : assignedTrack.semester2;
       if (targetCodes.length >= 2) {
         showAppNotification(
@@ -4495,6 +4558,7 @@ function AdminPortal({
 
       setElectiveTracks((previousTracks) =>
         previousTracks.map((track) =>
+          track.name === previousAssignedTrack?.name ||
           track.name === assignedTrack.name
             ? {
                 ...track,
@@ -4504,10 +4568,26 @@ function AdminPortal({
                 semester2: track.semester2.filter(
                   (code) => normalizeCourseIdentifier(code) !== courseCode,
                 ),
-                [nextSemester === 1 ? "semester1" : "semester2"]: [
-                  ...targetCodes,
-                  originalCourse.code,
-                ],
+                [nextSemester === 1 ? "semester1" : "semester2"]:
+                  track.name === assignedTrack.name
+                    ? [...targetCodes, originalCourse.code]
+                    : track[nextSemester === 1 ? "semester1" : "semester2"],
+              }
+            : track,
+        ),
+      );
+    } else if (!isElective && previousAssignedTrack) {
+      setElectiveTracks((previousTracks) =>
+        previousTracks.map((track) =>
+          track.name === previousAssignedTrack.name
+            ? {
+                ...track,
+                semester1: track.semester1.filter(
+                  (code) => normalizeCourseIdentifier(code) !== courseCode,
+                ),
+                semester2: track.semester2.filter(
+                  (code) => normalizeCourseIdentifier(code) !== courseCode,
+                ),
               }
             : track,
         ),
@@ -4523,10 +4603,23 @@ function AdminPortal({
             ...(isElective
               ? {
                   ...(assignedTrack ? { electiveTrack: assignedTrack.name } : {}),
-                  electiveMajor: assignedTrack?.major ?? courseEdit.major,
+                  electiveMajor: assignedTrack?.major,
                   electiveSemester: nextSemester,
                 }
               : {}),
+            isCore: courseEdit.isCore,
+            level: courseEdit.levels[0],
+            levels: courseEdit.levels,
+            universal: courseEdit.universal,
+            programmes: courseEdit.programmes,
+            lectureHours: courseEdit.weeklyHours,
+            labHours: 0,
+            weeklySessionHours: deriveSessionDistribution(courseEdit.weeklyHours),
+            sessionSplit: deriveSessionDistribution(courseEdit.weeklyHours).join("+"),
+            totalScheduledPeriods: courseEdit.weeklyHours,
+            sections: 1,
+            roomRequirement: courseEdit.roomRequirement.trim() || undefined,
+            groupLecturers: courseEdit.groupLecturers,
           }
         : course;
     if (courseEdit.source === "track-elective") {
@@ -7572,7 +7665,7 @@ function AdminPortal({
         createPortal(
           <div className="modal-backdrop" onClick={() => setCourseToRemove(null)}>
             <div
-              className="modal-dialog"
+              className="modal-dialog course-update-modal"
               role="dialog"
               aria-modal="true"
               aria-labelledby="remove-course-title"
@@ -7648,35 +7741,22 @@ function AdminPortal({
               </div>
               <form onSubmit={handleUpdateCourse}>
                 <div className="modal-body course-update-form">
-                  <label>
-                    <span>Course name</span>
-                    <input
-                      value={courseEdit.title}
-                      onChange={(event) =>
-                        setCourseEdit((current) =>
-                          current ? { ...current, title: event.target.value } : current,
-                        )
-                      }
-                      maxLength={100}
-                      required
-                    />
-                  </label>
-                  <label>
-                    <span>Lecturer</span>
-                    <input
-                      value={courseEdit.faculty}
-                      onChange={(event) =>
-                        setCourseEdit((current) =>
-                          current ? { ...current, faculty: event.target.value } : current,
-                        )
-                      }
-                      maxLength={80}
-                      required
-                    />
-                  </label>
-                  {(/\(Elective\)/i.test(courseEdit.course.title) ||
-                    courseEdit.course.electiveTrack !== undefined) && (
-                    <>
+                  <div className="course-update-form__section">
+                    <span className="course-update-form__eyebrow">Course details</span>
+                    <div className="course-update-form__grid">
+                      <label>
+                        <span>Course name</span>
+                        <input
+                          value={courseEdit.title}
+                          onChange={(event) =>
+                            setCourseEdit((current) =>
+                              current ? { ...current, title: event.target.value } : current,
+                            )
+                          }
+                          maxLength={100}
+                          required
+                        />
+                      </label>
                       <label>
                         <span>Semester</span>
                         <select
@@ -7693,40 +7773,229 @@ function AdminPortal({
                           <option value="2">Semester 2</option>
                         </select>
                       </label>
-                      {electiveTracks.some((track) =>
-                        [...track.semester1, ...track.semester2].some(
-                          (code) =>
-                            normalizeCourseIdentifier(code) ===
-                            normalizeCourseIdentifier(courseEdit.course.code),
-                        ),
-                      ) ? (
-                        <p className="course-update-track-note">
-                          The elective’s major is inherited from its track. Change it in the track
-                          assignments below.
-                        </p>
-                      ) : (
-                        <label>
-                          <span>Major</span>
+                      <label>
+                        <span>Course classification</span>
+                        <select
+                          value={courseEdit.isCore ? "Core" : "Elective"}
+                          onChange={(event) =>
+                            setCourseEdit((current) =>
+                              current
+                                ? {
+                                    ...current,
+                                    isCore: event.target.value === "Core",
+                                    electiveTrack:
+                                      event.target.value === "Core" ? "" : current.electiveTrack,
+                                  }
+                                : current,
+                            )
+                          }
+                        >
+                          <option value="Core">Core course</option>
+                          <option value="Elective">Elective course</option>
+                        </select>
+                      </label>
+                      <label>
+                        <span>Teaching periods per week</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={9}
+                          value={courseEdit.weeklyHours}
+                          onChange={(event) =>
+                            setCourseEdit((current) =>
+                              current
+                                ? {
+                                    ...current,
+                                    weeklyHours: Math.max(
+                                      1,
+                                      Math.min(9, Number(event.target.value) || 1),
+                                    ),
+                                  }
+                                : current,
+                            )
+                          }
+                          required
+                        />
+                      </label>
+                    </div>
+                    <p className="course-update-form__hint">
+                      Sessions are calculated automatically: 2, 3, 2+2, 2+3, or 3+3 periods.
+                      Credits and manual enrollment are not required.
+                    </p>
+                  </div>
+
+                  <div className="course-update-form__section">
+                    <span className="course-update-form__eyebrow">Academic association</span>
+                    <div className="course-update-form__grid">
+                      <div className="course-update-form__wide">
+                        <span>Levels taught together</span>
+                        <CourseLevelSelector
+                          selectedLevels={courseEdit.levels}
+                          onChange={(levels) =>
+                            setCourseEdit((current) =>
+                              current ? { ...current, levels } : current,
+                            )
+                          }
+                        />
+                      </div>
+                      <div className="course-update-form__wide">
+                        <span>Majors taking this course</span>
+                        <CourseMajorSelector
+                          universal={courseEdit.universal}
+                          selectedMajors={getCourseMajorCodes(courseEdit.programmes, false)}
+                          selectedLevels={courseEdit.levels}
+                          academicProgrammes={academicProgrammes}
+                          onUniversalChange={(universal) =>
+                            setCourseEdit((current) =>
+                              current
+                                ? {
+                                    ...current,
+                                    universal,
+                                    programmes: universal
+                                      ? ""
+                                      : getProgrammeListValue(
+                                          getCourseMajorCodes(current.programmes, false),
+                                          academicProgrammes,
+                                        ),
+                                  }
+                                : current,
+                            )
+                          }
+                          onMajorsChange={(majors) =>
+                            setCourseEdit((current) =>
+                              current
+                                ? {
+                                    ...current,
+                                    universal: false,
+                                    programmes: getProgrammeListValue(
+                                      majors,
+                                      academicProgrammes,
+                                    ),
+                                  }
+                                : current,
+                            )
+                          }
+                        />
+                      </div>
+                      {!courseEdit.isCore && (
+                        <label className="course-update-form__wide">
+                          <span>Elective track</span>
                           <select
-                            value={courseEdit.major}
+                            value={courseEdit.electiveTrack}
                             onChange={(event) =>
                               setCourseEdit((current) =>
                                 current
-                                  ? { ...current, major: event.target.value as Programme }
+                                  ? { ...current, electiveTrack: event.target.value }
                                   : current,
                               )
                             }
+                            required
                           >
-                            <option value="CS">Computer Science (CS)</option>
-                            <option value="CE">Computer Engineering (CE)</option>
-                            <option value="EE">Electrical & Electronic Engineering (EE)</option>
-                            <option value="ME">Mechanical Engineering (ME)</option>
-                            <option value="BA">Business Administration (BA)</option>
+                            <option value="">Select an elective track</option>
+                            {safeElectiveTracks
+                              .filter(
+                                (track) =>
+                                  courseEdit.universal ||
+                                  getCourseMajorCodes(courseEdit.programmes, false).includes(
+                                    track.major,
+                                  ),
+                              )
+                              .map((track) => (
+                                <option key={`${track.major}-${track.name}`} value={track.name}>
+                                  {track.name} ({track.major})
+                                </option>
+                              ))}
                           </select>
                         </label>
                       )}
-                    </>
-                  )}
+                    </div>
+                  </div>
+
+                  <div className="course-update-form__section">
+                    <span className="course-update-form__eyebrow">Lecturers and classroom</span>
+                    <div className="course-update-form__grid">
+                      <div className="course-update-form__wide">
+                        <span>Lecturers assigned to the course</span>
+                        <FacultySearchPicker
+                          selectedNames={courseEdit.faculty
+                            .split(/[;,]/)
+                            .map((name) => name.trim())
+                            .filter(Boolean)}
+                          facultyMembers={faculty}
+                          onChange={(names) =>
+                            setCourseEdit((current) =>
+                              current
+                                ? { ...current, faculty: names.join("; ") || "Unassigned" }
+                                : current,
+                            )
+                          }
+                        />
+                      </div>
+                      <div>
+                        <span>Group A lecturers (optional)</span>
+                        <FacultySearchPicker
+                          selectedNames={courseEdit.groupLecturers["Group A"] ?? []}
+                          facultyMembers={faculty}
+                          onChange={(names) =>
+                            setCourseEdit((current) =>
+                              current
+                                ? {
+                                    ...current,
+                                    groupLecturers: {
+                                      ...current.groupLecturers,
+                                      "Group A": names,
+                                    },
+                                  }
+                                : current,
+                            )
+                          }
+                        />
+                      </div>
+                      <div>
+                        <span>Group B lecturers (optional)</span>
+                        <FacultySearchPicker
+                          selectedNames={courseEdit.groupLecturers["Group B"] ?? []}
+                          facultyMembers={faculty}
+                          onChange={(names) =>
+                            setCourseEdit((current) =>
+                              current
+                                ? {
+                                    ...current,
+                                    groupLecturers: {
+                                      ...current.groupLecturers,
+                                      "Group B": names,
+                                    },
+                                  }
+                                : current,
+                            )
+                          }
+                        />
+                      </div>
+                      <label className="course-update-form__wide">
+                        <span>Classroom requirement</span>
+                        <input
+                          value={courseEdit.roomRequirement}
+                          onChange={(event) =>
+                            setCourseEdit((current) =>
+                              current
+                                ? { ...current, roomRequirement: event.target.value }
+                                : current,
+                            )
+                          }
+                          placeholder="For example: Computing, Robotics, or leave blank"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="course-update-form__summary">
+                    <strong>Calculated for this course</strong>
+                    <span>
+                      {deriveSessionDistribution(courseEdit.weeklyHours).join(" + ")} periods
+                    </span>
+                    <span>Enrollment from the selected term populations</span>
+                    <span>Group A/B is generated only when room capacity requires it</span>
+                  </div>
                 </div>
                 <div className="modal-footer">
                   <button

@@ -2077,9 +2077,14 @@ button:disabled {
 }
 .course-update-form {
   display: grid;
-  gap: 14px;
+  gap: 16px;
 }
-.course-update-form label {
+.course-update-modal {
+  width: min(920px, calc(100vw - 32px));
+  max-width: 920px;
+}
+.course-update-form label,
+.course-update-form__wide {
   display: grid;
   gap: 6px;
   color: #444;
@@ -2095,6 +2100,62 @@ button:disabled {
   background: #fff;
   color: #111;
   font-size: 13px;
+}
+.course-update-form__section {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid #e4e4e7;
+  border-radius: 10px;
+  background: #fafafa;
+}
+.course-update-form__eyebrow {
+  color: #18181b;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.course-update-form__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.course-update-form__wide {
+  grid-column: 1 / -1;
+}
+.course-update-form__hint {
+  margin: 0;
+  color: #71717a;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.course-update-form__summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #f0fdf4;
+  color: #166534;
+  font-size: 11.5px;
+}
+.course-update-form__summary strong {
+  flex-basis: 100%;
+  color: #14532d;
+}
+.course-update-form .course-audience-picker,
+.course-update-form .course-audience-options,
+.course-update-form .faculty-search-picker {
+  width: 100%;
+}
+@media (max-width: 700px) {
+  .course-update-form__grid {
+    grid-template-columns: 1fr;
+  }
+  .course-update-form__wide {
+    grid-column: auto;
+  }
 }
 .course-update-track-note {
   margin: -4px 0 0;
@@ -7483,6 +7544,14 @@ button:disabled {
 
 .course-audience-field--wide {
   grid-column: 1 / -1;
+}
+.course-audience-picker {
+  display: grid;
+  gap: 8px;
+}
+.course-audience-empty {
+  color: #71717a;
+  font-size: 11px;
 }
 
 .course-audience-picker {

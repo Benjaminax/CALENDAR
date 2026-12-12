@@ -61,7 +61,10 @@ function getProgrammeSpreadsheetToken(code: string, academicProgrammes: Academic
   return `${prefix}-${code}`;
 }
 
-function getProgrammeListValue(codes: string[], academicProgrammes: AcademicProgrammeRecord[]) {
+export function getProgrammeListValue(
+  codes: string[],
+  academicProgrammes: AcademicProgrammeRecord[],
+) {
   return codes
     .map((code) => getProgrammeSpreadsheetToken(code, academicProgrammes))
     .filter(Boolean)
@@ -92,7 +95,7 @@ function getSelectedCourseMajors(
   return parsed.filter((code) => availableMajors.some((programme) => programme.code === code));
 }
 
-function CourseLevelSelector({
+export function CourseLevelSelector({
   selectedLevels,
   onChange,
 }: {
@@ -122,7 +125,7 @@ function CourseLevelSelector({
   );
 }
 
-function CourseMajorSelector({
+export function CourseMajorSelector({
   universal,
   selectedMajors,
   selectedLevels,
@@ -137,6 +140,17 @@ function CourseMajorSelector({
   onUniversalChange: (universal: boolean) => void;
   onMajorsChange: (majors: string[]) => void;
 }) {
+  const [query, setQuery] = useState("");
+  const availableProgrammes = academicProgrammes.filter((programme) =>
+    selectedLevels.some((level) => programme.levels.includes(level as AcademicLevel)),
+  );
+  const normalizedQuery = query.trim().toLowerCase();
+  const matchingProgrammes = availableProgrammes.filter(
+    (programme) =>
+      !normalizedQuery ||
+      programme.code.toLowerCase().includes(normalizedQuery) ||
+      programme.name.toLowerCase().includes(normalizedQuery),
+  );
   const toggleMajor = (code: string) => {
     const next = selectedMajors.includes(code)
       ? selectedMajors.filter((major) => major !== code)
@@ -154,12 +168,18 @@ function CourseMajorSelector({
         />
         All majors in selected levels
       </label>
+      {!universal && (
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Type a major name or code"
+          aria-label="Search majors"
+          style={{ minHeight: "34px", padding: "6px 9px" }}
+        />
+      )}
       <div className="course-audience-options">
-        {academicProgrammes
-          .filter((programme) =>
-            selectedLevels.some((level) => programme.levels.includes(level as AcademicLevel)),
-          )
-          .map((programme) => (
+        {matchingProgrammes.map((programme) => (
             <label key={programme.code} title={programme.name}>
               <input
                 type="checkbox"
@@ -170,12 +190,15 @@ function CourseMajorSelector({
               {programme.code}
             </label>
           ))}
+        {!universal && matchingProgrammes.length === 0 && (
+          <span className="course-audience-empty">No matching majors for these levels.</span>
+        )}
       </div>
     </div>
   );
 }
 
-function FacultySearchPicker({
+export function FacultySearchPicker({
   selectedNames,
   facultyMembers,
   onChange,
