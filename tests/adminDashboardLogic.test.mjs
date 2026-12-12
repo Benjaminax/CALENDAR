@@ -17,6 +17,7 @@ import {
 } from "../src/lib/academicPopulations.ts";
 import { partitionMajorEnrollments } from "../src/lib/majorGrouping.ts";
 import { deriveSessionDistribution } from "../src/lib/sessionDistribution.ts";
+import { getCoursesForStudent } from "../src/lib/courseProgrammes.ts";
 import { calculateCourseEnrollmentPlan } from "../src/lib/courseEnrollment.ts";
 import {
   approveTimetable,
@@ -189,6 +190,45 @@ test("course enrollment plan derives split staffing from populations and room ca
   assert.equal(plan.requiresSplit, true);
   assert.deepEqual(plan.groupA, ["CS"]);
   assert.deepEqual(plan.groupB, ["CE", "IT"]);
+});
+
+test("student course catalog includes matching core courses before timetable generation", () => {
+  const courses = [
+    {
+      code: "CS300",
+      title: "Software Engineering",
+      level: "300",
+      semester: 1,
+      programmes: "BSC-CS, BSC-IT",
+      isCore: true,
+    },
+    {
+      code: "CS301",
+      title: "Advanced Topic",
+      level: "300",
+      semester: 2,
+      programmes: "BSC-CS",
+      isCore: true,
+    },
+    {
+      code: "CS302",
+      title: "AI Elective",
+      level: "300",
+      semester: 1,
+      programmes: "BSC-CS",
+      isCore: false,
+    },
+  ];
+
+  assert.deepEqual(
+    getCoursesForStudent(courses, "CS", "300", 1).map((course) => course.code),
+    ["CS300"],
+  );
+  assert.deepEqual(
+    getCoursesForStudent(courses, "IT", "300", 1).map((course) => course.code),
+    ["CS300"],
+  );
+  assert.deepEqual(getCoursesForStudent(courses, "CE", "300", 1), []);
 });
 
 test("room assignment categories enforce specialization and optional general use", () => {

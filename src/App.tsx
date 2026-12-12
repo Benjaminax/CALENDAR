@@ -18,6 +18,7 @@ import {
   findCourseForTimetableEvent,
   getCourseLevels,
   getCourseMajorCodes,
+  getCoursesForStudent,
   getTimetableEventMajorCodes,
 } from "./lib/courseProgrammes";
 import { repairDemoSchedule } from "./lib/demoScheduleRepair";
@@ -9562,17 +9563,11 @@ function StudentPortal({
     rooms,
   ]);
 
-  const studentCoreCourses = Array.from(
-    new Map(
-      studentEvents
-        .filter((event) => {
-          const isTrackElectiveEvent = trackElectiveCatalog.some((course) =>
-            normalizeCourseIdentifier(event.code).includes(normalizeCourseIdentifier(course.code)),
-          );
-          return !getElectiveCourseForEvent(event, studentElectiveCourses) && !isTrackElectiveEvent;
-        })
-        .map((event) => [normalizeCourseIdentifier(event.code), event] as const),
-    ).values(),
+  const studentCoreCourses = getCoursesForStudent(
+    safeCourses,
+    studentMajor,
+    studentLevel,
+    selectedSemester,
   );
   const studentExamElectiveCourses = [...courses, ...trackElectiveCourses].filter((course) =>
     /\(Elective\)/i.test(course.title),
@@ -9840,7 +9835,7 @@ function StudentPortal({
         {/* =========================================================================
             STUDENT TAB 3: COURSES
             ========================================================================= */}
-        {activeTab === "Academics" && (
+        {(activeTab === "Courses" || activeTab === "Academics") && (
           <>
             <PageHeading
               eyebrow="STUDENT PORTAL · COURSES"
@@ -9888,7 +9883,10 @@ function StudentPortal({
                   <article className="course-card" key={course.code}>
                     <span>{course.code}</span>
                     <h3 style={{ marginTop: "8px" }}>{course.title}</h3>
-                    <p>{course.person}</p>
+                    <p>{course.faculty || "Lecturer to be assigned"}</p>
+                    <p>
+                      {course.lectureHours + course.labHours} teaching periods per week
+                    </p>
                   </article>
                 ))}
               </div>

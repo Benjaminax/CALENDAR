@@ -86,6 +86,43 @@ export function getCourseMajorCodes(
   return [...majors];
 }
 
+export function getCoursesForStudent<
+  TCourse extends {
+    code: string;
+    title: string;
+    level?: string;
+    levels?: readonly string[];
+    semester?: number;
+    programmes?: string;
+    universal?: boolean;
+    isCore?: boolean;
+    electiveTrack?: string;
+  },
+>(
+  courses: readonly TCourse[],
+  major: string,
+  level: string,
+  semester: number,
+): TCourse[] {
+  return courses.filter((course) => {
+    const levels = getCourseLevels(course);
+    const majors = getCourseMajorCodes(course.programmes, course.universal, level);
+    const isElective =
+      course.isCore === false ||
+      course.electiveTrack !== undefined ||
+      /\(Elective\)/i.test(course.title);
+    return (
+      !isElective &&
+      (course.semester === undefined || course.semester === semester) &&
+      (levels.length === 0 || levels.includes(level)) &&
+      (course.universal ||
+        majors.includes("ALL") ||
+        majors.length === 0 ||
+        majors.includes(major))
+    );
+  });
+}
+
 export function findCourseForTimetableEvent<TCourse extends CourseIdentity>(
   courses: readonly TCourse[],
   event: TimetableEventIdentity,
