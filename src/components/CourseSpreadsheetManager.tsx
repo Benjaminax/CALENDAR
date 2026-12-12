@@ -1601,27 +1601,6 @@ export default function CourseSpreadsheetManager({
                   Session lengths, enrollment, and Group A/B assignments are calculated
                   automatically from teaching periods and the selected term populations.
                 </p>
-                <div>
-                  <label>Scheduled</label>
-                  <select
-                    value={newRowDraft.scheduled === false ? "No" : "Yes"}
-                    onChange={(e) =>
-                      setNewRowDraft((p) => ({ ...p, scheduled: e.target.value === "Yes" }))
-                    }
-                  >
-                    <option value="Yes">Yes</option>
-                    <option value="No">No</option>
-                  </select>
-                </div>
-                <div>
-                  <label>Notes</label>
-                  <input
-                    type="text"
-                    placeholder="Sections, co-teaching, etc."
-                    value={newRowDraft.notes || ""}
-                    onChange={(e) => setNewRowDraft((p) => ({ ...p, notes: e.target.value }))}
-                  />
-                </div>
                 <div style={{ display: "flex", alignItems: "flex-end", gap: "8px" }}>
                   <button
                     type="button"

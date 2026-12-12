@@ -5617,18 +5617,6 @@ function AdminPortal({
                         Approve All Confirmed
                       </button>
                     )}
-                    {faculty.length > 0 && (
-                      <button
-                        type="button"
-                        className="spreadsheet-btn"
-                        onClick={() => {
-                          setOpenLecturersOnCourses(true);
-                          navigate("Academics");
-                        }}
-                      >
-                        Manage All
-                      </button>
-                    )}
                   </div>
                 </div>
                 {faculty.length === 0 ? (
@@ -5767,20 +5755,6 @@ function AdminPortal({
                 )}
               </section>
 
-              {/* Quick Actions */}
-              <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-                <aside className="attention-card">
-                  <span>CURRICULUM &amp; SPLITS</span>
-                  <h3>Courses &amp; Section Capacity</h3>
-                  <p>
-                    Manage all uploaded courses, edit 16-column details inline, or add/remove
-                    lecturers. Sections with enrollment &ge; 60 split into Group A &amp; B.
-                  </p>
-                  <button onClick={() => navigate("Academics")}>
-                    Open Courses &amp; Lecturers <Icon name="arrow-right-01" />
-                  </button>
-                </aside>
-              </div>
             </div>
           </>
         )}
@@ -5829,20 +5803,6 @@ function AdminPortal({
                     title="Assign courses to level and auto-generate timetable"
                   >
                     <Icon name="calendar-03" /> Auto-Generate Timetable
-                  </button>
-                  <button
-                    className="primary-action"
-                    disabled={events.length === 0}
-                    onClick={() => {
-                      if (events[0]) handleOpenReschedule(events[0]);
-                    }}
-                    title={
-                      events.length === 0
-                        ? "No scheduled sessions yet. Upload courses and auto-generate a timetable first."
-                        : "Reschedule a session"
-                    }
-                  >
-                    <Icon name="calendar-add-01" /> Reschedule Session
                   </button>
                 </div>
               }
@@ -6364,8 +6324,8 @@ function AdminPortal({
           <>
             <PageHeading
               eyebrow="ADMINISTRATION · CURRICULUM MANAGEMENT"
-              title="Courses & Group Splitting Engine."
-              copy="Set the levels and majors that share each course, assign its lecturers, and let the scheduler split oversized shared courses by level."
+              title="Courses & Academic Structure."
+              copy="Configure each course once, assign its majors and levels, and let the timetable calculate enrollment and group placement."
               action={
                 <button
                   type="button"
