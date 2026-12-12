@@ -1,6 +1,6 @@
 {
-  "title": "Academic City Timetabling & Examination Portal",
-  "description": "Academic City University timetables, academic calendar, course catalogue, and examination scheduling portal.",
+  "title": "Academic City Timetabling Portal",
+  "description": "Academic City University timetables, academic calendar, and course catalogue.",
   "robots": {
     "index": false
   },

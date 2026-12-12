@@ -15,6 +15,9 @@ export default defineConfig(({ mode }) => {
   if (env.MONGODB_DB && !process.env.MONGODB_DB) {
     process.env.MONGODB_DB = env.MONGODB_DB;
   }
+  if (env.ADMIN_EMAILS && !process.env.ADMIN_EMAILS) {
+    process.env.ADMIN_EMAILS = env.ADMIN_EMAILS;
+  }
 
   // .figma/make/deploy-preview passes `--mode development` for cached-preview builds.
   const emitSourcemaps = mode === "development";
@@ -515,19 +518,57 @@ function mongoWorkspaceDevPlugin(): Plugin {
             const raw = Buffer.concat(chunks).toString("utf8");
             body = raw ? JSON.parse(raw) : {};
           }
-          const result = await handleWorkspaceRequest(req.method || "GET", body);
+          const result = await handleWorkspaceRequest(
+            req.method || "GET",
+            body,
+            typeof req.headers.authorization === "string" ? req.headers.authorization : undefined,
+            req.headers["x-workspace-role"],
+          );
           res.statusCode = result.status;
           res.setHeader("Content-Type", "application/json");
+          res.setHeader("Cache-Control", "no-store");
           res.end(JSON.stringify(result.payload));
         } catch (err) {
+          console.error("Dev workspace API error:", err);
           res.statusCode = 500;
           res.setHeader("Content-Type", "application/json");
+          res.setHeader("Cache-Control", "no-store");
           res.end(
             JSON.stringify({
               configured: Boolean(process.env.MONGODB_URI),
-              error: err instanceof Error ? err.message : "Dev API error",
+              error: "Workspace database operation failed.",
             }),
           );
+        }
+      });
+      server.middlewares.use("/api/auth", async (req, res) => {
+        try {
+          const { handleAuthRequest } = await server.ssrLoadModule("/api/workspace.ts");
+          const chunks: Buffer[] = [];
+          for await (const chunk of req) {
+            chunks.push(Buffer.from(chunk));
+          }
+          const raw = Buffer.concat(chunks).toString("utf8");
+          const body: unknown = raw ? JSON.parse(raw) : {};
+          const portalRole =
+            body && typeof body === "object" && "portalRole" in body
+              ? body.portalRole
+              : undefined;
+          const result = await handleAuthRequest(
+            req.method || "GET",
+            typeof req.headers.authorization === "string" ? req.headers.authorization : undefined,
+            portalRole,
+          );
+          res.statusCode = result.status;
+          res.setHeader("Content-Type", "application/json");
+          res.setHeader("Cache-Control", "no-store");
+          res.end(JSON.stringify(result.payload));
+        } catch (err) {
+          console.error("Dev authentication API error:", err);
+          res.statusCode = 500;
+          res.setHeader("Content-Type", "application/json");
+          res.setHeader("Cache-Control", "no-store");
+          res.end(JSON.stringify({ error: "Authentication could not be completed." }));
         }
       });
     },

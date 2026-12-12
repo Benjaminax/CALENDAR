@@ -3,9 +3,12 @@ import { createPortal } from "react-dom";
 import RoomFacilityManager from "./RoomFacilityManager";
 import type {
   CourseData,
+  ElectiveTrack,
   FacultyMember,
   RoomFacility,
   TimetableEvent,
+  TimetableEventsSetter,
+  AcademicLevel,
 } from "../App";
 import {
   readSpreadsheetFile,
@@ -13,18 +16,21 @@ import {
   inferCourseLevel,
   parseCoursesFromSpreadsheetRows,
   parseLecturersFromSpreadsheetRows,
-  parseSessionSplit,
-  parseUnavailabilityString,
   formatUnavailabilityString,
 } from "../lib/csvSpreadsheetUtils";
+import type { AcademicProgrammeRecord } from "../lib/academicProgrammes";
+import { getCourseLevels, getCourseMajorCodes } from "../lib/courseProgrammes";
+import { deriveSessionDistribution } from "../lib/sessionDistribution";
 
 interface CourseSpreadsheetManagerProps {
   courses: CourseData[];
   setCourses: React.Dispatch<React.SetStateAction<CourseData[]>>;
+  academicProgrammes: AcademicProgrammeRecord[];
+  electiveTracks: ElectiveTrack[];
   rooms?: RoomFacility[];
   setRooms?: React.Dispatch<React.SetStateAction<RoomFacility[]>>;
   events: TimetableEvent[];
-  setEvents: React.Dispatch<React.SetStateAction<TimetableEvent[]>>;
+  setEvents: TimetableEventsSetter;
   departmentOptions: string[];
   facultyMembers: FacultyMember[];
   setFacultyMembers?: React.Dispatch<React.SetStateAction<FacultyMember[]>>;
@@ -44,6 +50,236 @@ const ACADEMIC_FACULTY_OPTIONS = [
   "Faculty of Computational Science & Informatics",
   "University-Wide / General Education",
 ];
+const ACADEMIC_LEVEL_OPTIONS: AcademicLevel[] = ["100", "200", "300", "400"];
+
+function getProgrammeSpreadsheetToken(code: string, academicProgrammes: AcademicProgrammeRecord[]) {
+  const programme = academicProgrammes.find((item) => item.code === code);
+  if (!programme) return "";
+  const prefix = programme.catalogueId.startsWith("bba-")
+    ? "BBA"
+    : programme.catalogueId.startsWith("ba-")
+      ? "BA"
+      : "BSC";
+  return `${prefix}-${code}`;
+}
+
+export function getProgrammeListValue(
+  codes: string[],
+  academicProgrammes: AcademicProgrammeRecord[],
+) {
+  return codes
+    .map((code) => getProgrammeSpreadsheetToken(code, academicProgrammes))
+    .filter(Boolean)
+    .join(", ");
+}
+
+function getLecturerNames(value: string | undefined) {
+  return (value ?? "")
+    .split(/[;,]/)
+    .map((name) => name.trim())
+    .filter((name) => name && name.toLowerCase() !== "unassigned");
+}
+
+function getSelectedCourseMajors(
+  course: Pick<CourseData, "programmes" | "universal" | "level" | "levels">,
+  academicProgrammes: AcademicProgrammeRecord[],
+) {
+  const courseLevels = getCourseLevels(course);
+  const availableMajors = academicProgrammes.filter(
+    (programme) =>
+      courseLevels.length === 0 ||
+      courseLevels.some((level) => programme.levels.includes(level as AcademicLevel)),
+  );
+  const parsed = getCourseMajorCodes(course.programmes, course.universal);
+  if (parsed.includes("ALL") || (!course.universal && !course.programmes?.trim())) {
+    return availableMajors.map((programme) => programme.code);
+  }
+  return parsed.filter((code) => availableMajors.some((programme) => programme.code === code));
+}
+
+export function CourseLevelSelector({
+  selectedLevels,
+  onChange,
+}: {
+  selectedLevels: string[];
+  onChange: (levels: AcademicLevel[]) => void;
+}) {
+  const toggleLevel = (level: AcademicLevel) => {
+    const next = selectedLevels.includes(level)
+      ? selectedLevels.filter((selected) => selected !== level)
+      : [...selectedLevels, level];
+    if (next.length > 0) onChange(next as AcademicLevel[]);
+  };
+
+  return (
+    <div className="course-audience-options" aria-label="Course levels">
+      {ACADEMIC_LEVEL_OPTIONS.map((level) => (
+        <label key={level}>
+          <input
+            type="checkbox"
+            checked={selectedLevels.includes(level)}
+            onChange={() => toggleLevel(level)}
+          />
+          L{level}
+        </label>
+      ))}
+    </div>
+  );
+}
+
+export function CourseMajorSelector({
+  universal,
+  selectedMajors,
+  selectedLevels,
+  academicProgrammes,
+  onUniversalChange,
+  onMajorsChange,
+}: {
+  universal: boolean;
+  selectedMajors: string[];
+  selectedLevels: string[];
+  academicProgrammes: AcademicProgrammeRecord[];
+  onUniversalChange: (universal: boolean) => void;
+  onMajorsChange: (majors: string[]) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const availableProgrammes = academicProgrammes.filter((programme) =>
+    selectedLevels.some((level) => programme.levels.includes(level as AcademicLevel)),
+  );
+  const normalizedQuery = query.trim().toLowerCase();
+  const matchingProgrammes = availableProgrammes.filter(
+    (programme) =>
+      !normalizedQuery ||
+      programme.code.toLowerCase().includes(normalizedQuery) ||
+      programme.name.toLowerCase().includes(normalizedQuery),
+  );
+  const toggleMajor = (code: string) => {
+    const next = selectedMajors.includes(code)
+      ? selectedMajors.filter((major) => major !== code)
+      : [...selectedMajors, code];
+    if (next.length > 0) onMajorsChange(next);
+  };
+
+  return (
+    <div className="course-audience-picker">
+      <label className="course-audience-universal">
+        <input
+          type="checkbox"
+          checked={universal}
+          onChange={(event) => onUniversalChange(event.target.checked)}
+        />
+        All majors in selected levels
+      </label>
+      {!universal && (
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Type a major name or code"
+          aria-label="Search majors"
+          style={{ minHeight: "34px", padding: "6px 9px" }}
+        />
+      )}
+      <div className="course-audience-options">
+        {matchingProgrammes.map((programme) => (
+            <label key={programme.code} title={programme.name}>
+              <input
+                type="checkbox"
+                checked={universal || selectedMajors.includes(programme.code)}
+                disabled={universal}
+                onChange={() => toggleMajor(programme.code)}
+              />
+              {programme.code}
+            </label>
+          ))}
+        {!universal && matchingProgrammes.length === 0 && (
+          <span className="course-audience-empty">No matching majors for these levels.</span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function FacultySearchPicker({
+  selectedNames,
+  facultyMembers,
+  onChange,
+}: {
+  selectedNames: string[];
+  facultyMembers: FacultyMember[];
+  onChange: (nextNames: string[]) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const selected = new Set(selectedNames.map((name) => name.trim().toLowerCase()));
+  const matches = facultyMembers.filter((member) => {
+    const name = member.name.trim();
+    return (
+      name &&
+      !selected.has(name.toLowerCase()) &&
+      name.toLowerCase().includes(query.trim().toLowerCase())
+    );
+  });
+
+  const addFaculty = (name: string) => {
+    if (!selected.has(name.trim().toLowerCase())) onChange([...selectedNames, name]);
+    setQuery("");
+  };
+
+  return (
+    <div className="faculty-search-picker">
+      {selectedNames.length > 0 && (
+        <div className="faculty-search-picker__selected">
+          {selectedNames.map((name) => (
+            <span className="course-pill" key={name}>
+              {name}
+              <button
+                type="button"
+                aria-label={`Remove lecturer ${name}`}
+                onClick={() =>
+                  onChange(selectedNames.filter((selectedName) => selectedName !== name))
+                }
+              >
+                &times;
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      <input
+        type="text"
+        aria-label="Search lecturers"
+        placeholder="Search lecturer to add..."
+        value={query}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setTimeout(() => setOpen(false), 160)}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+      {open && matches.length > 0 && (
+        <div className="faculty-search-picker__options">
+          {matches.slice(0, 8).map((member) => (
+            <button type="button" key={member.id} onClick={() => addFaculty(member.name)}>
+              <span>{member.name}</span>
+              <small>{member.department}</small>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function getCourseRowKey(course: CourseData, index: number) {
+  return JSON.stringify([
+    course.code,
+    getCourseLevels(course),
+    course.semester,
+    course.cohort,
+    course.programmes,
+    course.title,
+    index,
+  ]);
+}
 
 function CourseNameSearchPicker({
   selectedNames,
@@ -64,10 +300,7 @@ function CourseNameSearchPicker({
       .filter((c) => {
         if (selectedSet.has(c.title.toLowerCase())) return false;
         if (!q) return true;
-        return (
-          c.title.toLowerCase().includes(q) ||
-          c.code.toLowerCase().includes(q)
-        );
+        return c.title.toLowerCase().includes(q) || c.code.toLowerCase().includes(q);
       })
       .slice(0, 8);
   }, [allCourses, query, selectedNames]);
@@ -160,9 +393,9 @@ function CourseNameSearchPicker({
             overflowY: "auto",
           }}
         >
-          {matches.map((c) => (
+          {matches.map((c, index) => (
             <button
-              key={c.code}
+              key={getCourseRowKey(c, index)}
               type="button"
               onMouseDown={(e) => {
                 e.preventDefault();
@@ -269,6 +502,8 @@ function SearchableDepartmentFilter({
 export default function CourseSpreadsheetManager({
   courses,
   setCourses,
+  academicProgrammes,
+  electiveTracks,
   rooms = [],
   setRooms,
   events,
@@ -304,6 +539,21 @@ export default function CourseSpreadsheetManager({
   const [editingLecturerId, setEditingLecturerId] = useState<string | null>(null);
   const [deleteConfirmation, setDeleteConfirmation] = useState<CourseData | null>(null);
   const [isImporting, setIsImporting] = useState(false);
+  const [pendingImport, setPendingImport] = useState<
+    | {
+        kind: "courses";
+        fileName: string;
+        rows: string[][];
+        result: ReturnType<typeof parseCoursesFromSpreadsheetRows>;
+      }
+    | {
+        kind: "lecturers";
+        fileName: string;
+        rows: string[][];
+        result: ReturnType<typeof parseLecturersFromSpreadsheetRows>;
+      }
+    | null
+  >(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const lecturerFileInputRef = useRef<HTMLInputElement>(null);
 
@@ -314,19 +564,22 @@ export default function CourseSpreadsheetManager({
     semester: 1,
     isCore: true,
     level: "100",
+    levels: ["100"],
     cohort: "",
     academicFaculty: ACADEMIC_FACULTY_OPTIONS[2],
     department: departmentOptions[0] || "Informatics",
     universal: false,
-    programmes: "",
+    programmes: "BSC-CS",
     sections: 1,
     lectureHours: 3,
     labHours: 0,
     sessionSplit: "3",
     totalScheduledPeriods: 3,
-    credits: 3,
+    credits: 0,
     faculty: facultyMembers[0]?.name || "Unassigned",
-    enrollment: 45,
+    roomRequirement: "",
+    groupLecturers: {},
+    enrollment: 0,
     scheduled: true,
     notes: "",
   });
@@ -414,7 +667,6 @@ export default function CourseSpreadsheetManager({
     department: departmentOptions[0] || "Informatics",
     email: "",
     coursesHandled: "",
-    unavailableDays: "",
   });
 
   // Filtered courses
@@ -429,9 +681,9 @@ export default function CourseSpreadsheetManager({
         c.department.toLowerCase().includes(q) ||
         (c.programmes || "").toLowerCase().includes(q);
 
-      const courseLevel = c.level || inferCourseLevel(c.code);
+      const courseLevels = getCourseLevels(c);
       const matchesLevel =
-        selectedLevelFilter === "All" || courseLevel.includes(selectedLevelFilter);
+        selectedLevelFilter === "All" || courseLevels.includes(selectedLevelFilter);
 
       const isCore = c.isCore !== false;
       const matchesCore =
@@ -440,13 +692,13 @@ export default function CourseSpreadsheetManager({
         (selectedCoreFilter === "Elective" && !isCore);
 
       const semStr = String(c.semester || 1);
-      const matchesSem =
-        selectedSemesterFilter === "All" || semStr === selectedSemesterFilter;
+      const matchesSem = selectedSemesterFilter === "All" || semStr === selectedSemesterFilter;
 
+      const isAllMajorCourse = Boolean(c.universal) || !c.programmes?.trim();
       const matchesUniversal =
         selectedUniversalFilter === "All" ||
-        (selectedUniversalFilter === "Universal" && Boolean(c.universal)) ||
-        (selectedUniversalFilter === "Major" && !c.universal);
+        (selectedUniversalFilter === "Universal" && isAllMajorCourse) ||
+        (selectedUniversalFilter === "Major" && !isAllMajorCourse);
 
       const matchesDept =
         selectedCourseDeptFilter === "All" ||
@@ -475,7 +727,7 @@ export default function CourseSpreadsheetManager({
   const handleCellChange = (
     code: string,
     field: keyof CourseData,
-    value: string | number | boolean,
+    value: string | number | boolean | string[] | CourseData["groupLecturers"],
   ) => {
     setCourses((prev) =>
       prev.map((course) => {
@@ -490,18 +742,11 @@ export default function CourseSpreadsheetManager({
           }
           if (field === "lectureHours" || field === "labHours") {
             const total = Number(updated.lectureHours) + Number(updated.labHours);
-            updated.weeklySessionHours = parseSessionSplit(
-              updated.sessionSplit || "",
-              total,
-            );
-            updated.sessionSplit =
-              updated.sessionSplit && updated.sessionSplit !== "0"
-                ? updated.sessionSplit
-                : total === 4
-                  ? "2+2"
-                  : String(total);
-            updated.totalScheduledPeriods =
-              total * Math.max(Number(updated.sections ?? 1), 1);
+            const distribution = deriveSessionDistribution(total);
+            updated.weeklySessionHours = distribution;
+            updated.sessionSplit = distribution.join("+");
+            updated.sections = 1;
+            updated.totalScheduledPeriods = total;
           }
           if (field === "sections") {
             const sec = Math.max(0, Number(value));
@@ -510,18 +755,36 @@ export default function CourseSpreadsheetManager({
             updated.totalScheduledPeriods = perSec * sec;
             updated.requiresSplit = sec > 1 || updated.enrollment >= 60;
           }
-          if (field === "sessionSplit") {
-            const splitStr = String(value);
-            updated.sessionSplit = splitStr;
-            updated.weeklySessionHours = parseSessionSplit(
-              splitStr,
-              Number(updated.lectureHours) + Number(updated.labHours),
-            );
-          }
           return updated;
         }
         return course;
       }),
+    );
+  };
+
+  const handleCourseLevelsChange = (code: string, levels: AcademicLevel[]) => {
+    setCourses((prev) =>
+      prev.map((course) => {
+        if (course.code !== code) return course;
+        const selectedMajors = getSelectedCourseMajors(
+          { ...course, levels, level: levels[0] },
+          academicProgrammes,
+        );
+        return {
+          ...course,
+          levels,
+          level: levels[0],
+          programmes: course.universal
+            ? course.programmes
+            : getProgrammeListValue(selectedMajors, academicProgrammes),
+        };
+      }),
+    );
+  };
+
+  const handleCourseAudienceChange = (code: string, universal: boolean, programmes: string) => {
+    setCourses((prev) =>
+      prev.map((course) => (course.code === code ? { ...course, universal, programmes } : course)),
     );
   };
 
@@ -530,8 +793,7 @@ export default function CourseSpreadsheetManager({
     // Check if course has active events
     const matchingEvents = events.filter(
       (ev) =>
-        ev.code.toLowerCase().replace(/\s+/g, "") ===
-        course.code.toLowerCase().replace(/\s+/g, ""),
+        ev.code.toLowerCase().replace(/\s+/g, "") === course.code.toLowerCase().replace(/\s+/g, ""),
     );
 
     // Remove from courses
@@ -570,24 +832,26 @@ export default function CourseSpreadsheetManager({
       return;
     }
 
-    const enrollment = Number(newRowDraft.enrollment ?? 45);
     const lectureHours = Number(newRowDraft.lectureHours ?? 3);
     const labHours = Number(newRowDraft.labHours ?? 0);
     const totalHours = lectureHours + labHours;
-    const sections = Number(newRowDraft.sections ?? (enrollment >= 60 ? 2 : 1));
-    const sessionSplit =
-      newRowDraft.sessionSplit?.trim() || (totalHours === 4 ? "2+2" : String(totalHours));
-    const totalScheduledPeriods =
-      newRowDraft.totalScheduledPeriods !== undefined
-        ? Number(newRowDraft.totalScheduledPeriods)
-        : totalHours * Math.max(sections, 0);
+    const sections = 1;
+    const levels = getCourseLevels({
+      level: newRowDraft.level,
+      levels: newRowDraft.levels,
+    }).filter((level): level is AcademicLevel =>
+      ACADEMIC_LEVEL_OPTIONS.includes(level as AcademicLevel),
+    );
+    const sessionSplit = deriveSessionDistribution(totalHours).join("+");
+    const totalScheduledPeriods = totalHours;
 
     const newCourse: CourseData = {
       code,
       title: newRowDraft.title.trim(),
       semester: newRowDraft.semester === 2 ? 2 : 1,
       isCore: newRowDraft.isCore ?? true,
-      level: newRowDraft.level?.trim() || inferCourseLevel(code),
+      level: levels[0] || inferCourseLevel(code),
+      levels: levels.length > 0 ? levels : [inferCourseLevel(code)],
       cohort: newRowDraft.cohort?.trim() || "",
       academicFaculty: newRowDraft.academicFaculty || ACADEMIC_FACULTY_OPTIONS[2],
       department: newRowDraft.department || departmentOptions[0] || "Informatics",
@@ -598,14 +862,16 @@ export default function CourseSpreadsheetManager({
       totalScheduledPeriods,
       scheduled: newRowDraft.scheduled ?? totalHours > 0,
       notes: newRowDraft.notes?.trim() || "",
-      credits: Number(newRowDraft.credits ?? 3),
+      credits: 0,
       lectureHours,
       labHours,
-      weeklySessionHours: parseSessionSplit(sessionSplit, totalHours),
-      enrollment,
+      weeklySessionHours: deriveSessionDistribution(totalHours),
+      enrollment: 0,
       faculty: newRowDraft.faculty?.trim() || "Unassigned",
-      requiresSplit: enrollment >= 60 || sections > 1,
-      groupAllocation: enrollment >= 60 || sections > 1 ? "Group A + Group B" : undefined,
+      roomRequirement: newRowDraft.roomRequirement?.trim() || undefined,
+      groupLecturers: newRowDraft.groupLecturers,
+      requiresSplit: false,
+      groupAllocation: undefined,
       examPaperStatus: "Draft",
     };
 
@@ -617,19 +883,22 @@ export default function CourseSpreadsheetManager({
       semester: 1,
       isCore: true,
       level: "100",
+      levels: ["100"],
       cohort: "",
       academicFaculty: ACADEMIC_FACULTY_OPTIONS[2],
       department: departmentOptions[0] || "Informatics",
       universal: false,
-      programmes: "",
+      programmes: "BSC-CS",
       sections: 1,
       lectureHours: 3,
       labHours: 0,
       sessionSplit: "3",
       totalScheduledPeriods: 3,
-      credits: 3,
+      credits: 0,
       faculty: facultyMembers[0]?.name || "Unassigned",
-      enrollment: 45,
+      roomRequirement: "",
+      groupLecturers: {},
+      enrollment: 0,
       scheduled: true,
       notes: "",
     });
@@ -667,7 +936,7 @@ export default function CourseSpreadsheetManager({
         .split(/[;,]/)
         .map((c) => c.trim())
         .filter(Boolean),
-      unavailability: parseUnavailabilityString(newLecturerDraft.unavailableDays),
+      unavailability: [],
     };
     setFacultyMembers((prev) => [newMember, ...prev]);
     setNewLecturerDraft({
@@ -675,31 +944,24 @@ export default function CourseSpreadsheetManager({
       department: departmentOptions[0] || "Informatics",
       email: "",
       coursesHandled: "",
-      unavailableDays: "",
     });
     setIsAddingLecturer(false);
     onNotify(`Lecturer "${name}" added to storage and available for course assignment.`, "success");
   };
 
-  const handleUpdateLecturer = (id: string, field: "name" | "department" | "email", value: string) => {
+  const handleUpdateLecturer = (
+    id: string,
+    field: "name" | "department" | "email",
+    value: string,
+  ) => {
     if (!setFacultyMembers) return;
-    setFacultyMembers((prev) =>
-      prev.map((m) => (m.id === id ? { ...m, [field]: value } : m)),
-    );
+    setFacultyMembers((prev) => prev.map((m) => (m.id === id ? { ...m, [field]: value } : m)));
   };
 
   const handleUpdateLecturerCourseList = (id: string, nextNames: string[]) => {
     if (!setFacultyMembers) return;
     setFacultyMembers((prev) =>
       prev.map((m) => (m.id === id ? { ...m, coursesHandled: nextNames } : m)),
-    );
-  };
-
-  const handleUpdateLecturerUnavailability = (id: string, raw: string) => {
-    if (!setFacultyMembers) return;
-    const parsed = parseUnavailabilityString(raw);
-    setFacultyMembers((prev) =>
-      prev.map((m) => (m.id === id ? { ...m, unavailability: parsed } : m)),
     );
   };
 
@@ -738,17 +1000,17 @@ export default function CourseSpreadsheetManager({
       ],
       [
         [
-          "Kwesi Crankson",
-          "Informatics & Computer Science",
-          "k.crankson@acity.edu.gh",
+          "Sample Lecturer One",
+          "Academic Department",
+          "lecturer.one@example.invalid",
           "CS4134; CS1230",
           12,
           "Fri (Committee)",
         ],
         [
-          "Dr. Grace Oletu",
-          "Cyber Security & Networks",
-          "g.oletu@acity.edu.gh",
+          "Sample Lecturer Two",
+          "Academic Department",
+          "lecturer.two@example.invalid",
           "CS4135; CS3120",
           14,
           "Mon P1; Wed",
@@ -772,17 +1034,20 @@ export default function CourseSpreadsheetManager({
         "Course Name",
         "Semester",
         "Core",
-        "Level",
+        "Levels",
         "Faculty",
         "Department",
         "Universal",
-        "Programmes / Groups",
+        "Majors",
         "Sections",
         "Periods / Week (per Section)",
         "Session Split",
         "Credits",
         "Students",
         "Teachers",
+        "Room Requirement",
+        "Group A Lecturers",
+        "Group B Lecturers",
       ],
       [
         [
@@ -800,7 +1065,7 @@ export default function CourseSpreadsheetManager({
           "2+2",
           3,
           45,
-          "Mr. Bismark Budu",
+          "Faculty Member 045",
         ],
       ],
     );
@@ -815,37 +1080,42 @@ export default function CourseSpreadsheetManager({
         "Course Name",
         "Semester",
         "Core",
-        "Level",
+        "Levels",
         "Faculty",
         "Department",
         "Universal",
-        "Programmes / Groups",
+        "Majors",
         "Sections",
         "Periods / Week (per Section)",
         "Session Split",
         "Credits",
         "Students",
         "Teachers",
+        "Room Requirement",
+        "Group A Lecturers",
+        "Group B Lecturers",
       ],
       courses.map((c) => {
         const perSec = c.lectureHours + c.labHours;
-        const sec = c.sections ?? (c.requiresSplit ? 2 : 1);
         return [
           c.code,
           c.title,
           `Semester ${c.semester || 1}`,
           c.isCore === false ? "Elective" : "Core",
-          c.level || inferCourseLevel(c.code),
+          getCourseLevels(c).join("; "),
           c.academicFaculty || "",
           c.department,
           c.universal ? "Yes" : "No",
           c.programmes || "",
-          sec,
+          c.sections ?? (c.requiresSplit ? 2 : 1),
           perSec,
-          c.sessionSplit || (perSec === 4 ? "2+2" : String(perSec)),
+          deriveSessionDistribution(perSec).join("+"),
           c.credits,
           c.enrollment,
           c.faculty,
+          c.roomRequirement || "",
+          c.groupLecturers?.["Group A"]?.join("; ") || "",
+          c.groupLecturers?.["Group B"]?.join("; ") || "",
         ];
       }),
     );
@@ -873,30 +1143,12 @@ export default function CourseSpreadsheetManager({
         setFacultyMembers
       ) {
         const facResult = parseLecturersFromSpreadsheetRows(rows, facultyMembers);
-        setFacultyMembers(facResult.mergedFaculty);
-        onNotify(
-          `Lecturers imported! ${facResult.addedCount} added, ${facResult.updatedCount} updated (total ${facResult.mergedFaculty.length}).`,
-          "success",
-        );
+        setPendingImport({ kind: "lecturers", fileName: file.name, rows, result: facResult });
         return;
       }
 
       const result = parseCoursesFromSpreadsheetRows(rows, courses);
-      setCourses(result.mergedCourses);
-
-      if (setFacultyMembers && result.extractedLecturers.length > 0) {
-        const facRows = [
-          ["Teacher Name", "Department"],
-          ...result.extractedLecturers.map((l) => [l.name, l.department]),
-        ];
-        const facResult = parseLecturersFromSpreadsheetRows(facRows, facultyMembers);
-        setFacultyMembers(facResult.mergedFaculty);
-      }
-
-      onNotify(
-        `Spreadsheet imported! ${result.importedCount} courses added, ${result.updatedCount} updated. Saved to storage.`,
-        "success",
-      );
+      setPendingImport({ kind: "courses", fileName: file.name, rows, result });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       onNotify(`Spreadsheet import failed: ${msg}`, "error");
@@ -904,6 +1156,39 @@ export default function CourseSpreadsheetManager({
       setIsImporting(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
+  };
+
+  const confirmPendingImport = () => {
+    if (!pendingImport) return;
+    if (pendingImport.kind === "lecturers") {
+      if (!setFacultyMembers) {
+        onNotify("Lecturer storage handler is not connected.", "error");
+        return;
+      }
+      setFacultyMembers(pendingImport.result.mergedFaculty);
+      onNotify(
+        `Lecturers imported: ${pendingImport.result.addedCount} added, ${pendingImport.result.updatedCount} updated.`,
+        "success",
+      );
+    } else {
+      setCourses(pendingImport.result.mergedCourses);
+      if (setFacultyMembers && pendingImport.result.extractedLecturers.length > 0) {
+        const lecturerRows = [
+          ["Teacher Name", "Department"],
+          ...pendingImport.result.extractedLecturers.map((lecturer) => [
+            lecturer.name,
+            lecturer.department,
+          ]),
+        ];
+        const lecturerResult = parseLecturersFromSpreadsheetRows(lecturerRows, facultyMembers);
+        setFacultyMembers(lecturerResult.mergedFaculty);
+      }
+      onNotify(
+        `Courses imported: ${pendingImport.result.importedCount} added, ${pendingImport.result.updatedCount} updated.`,
+        "success",
+      );
+    }
+    setPendingImport(null);
   };
 
   return (
@@ -1006,9 +1291,7 @@ export default function CourseSpreadsheetManager({
 
                 <select
                   value={selectedSemesterFilter}
-                  onChange={(e) =>
-                    setSelectedSemesterFilter(e.target.value as "All" | "1" | "2")
-                  }
+                  onChange={(e) => setSelectedSemesterFilter(e.target.value as "All" | "1" | "2")}
                   className="spreadsheet-filter-select"
                   aria-label="Filter by Semester"
                 >
@@ -1061,30 +1344,6 @@ export default function CourseSpreadsheetManager({
             </div>
 
             <div className="toolbar-right">
-              {onUndo && onRedo && (
-                <>
-                  <button
-                    type="button"
-                    className="spreadsheet-btn"
-                    onClick={onUndo}
-                    disabled={!canUndo}
-                    title="Undo last change (Ctrl+Z)"
-                    style={{ opacity: canUndo ? 1 : 0.45 }}
-                  >
-                    ↶ Undo
-                  </button>
-                  <button
-                    type="button"
-                    className="spreadsheet-btn"
-                    onClick={onRedo}
-                    disabled={!canRedo}
-                    title="Redo last undone change (Ctrl+Y)"
-                    style={{ opacity: canRedo ? 1 : 0.45 }}
-                  >
-                    ↷ Redo
-                  </button>
-                </>
-              )}
               <input
                 type="file"
                 ref={fileInputRef}
@@ -1132,516 +1391,599 @@ export default function CourseSpreadsheetManager({
           </div>
 
           {/* Inline Quick Add Course Row */}
-      {isAddingRow && (
-        <div className="spreadsheet-quick-add-card">
-          <div className="quick-add-title">Add New Course Row to Spreadsheet Storage</div>
-          <div className="quick-add-grid">
-            <div>
-              <label>Course Code *</label>
-              <input
-                type="text"
-                placeholder="e.g. CS1230"
-                value={newRowDraft.code || ""}
-                onChange={(e) => setNewRowDraft((p) => ({ ...p, code: e.target.value }))}
-                maxLength={32}
-              />
-            </div>
-            <div>
-              <label>Course Name / Title *</label>
-              <input
-                type="text"
-                placeholder="e.g. Operating Systems"
-                value={newRowDraft.title || ""}
-                onChange={(e) => setNewRowDraft((p) => ({ ...p, title: e.target.value }))}
-                maxLength={100}
-              />
-            </div>
-            <div>
-              <label>Semester</label>
-              <select
-                value={newRowDraft.semester === 2 ? "2" : "1"}
-                onChange={(e) =>
-                  setNewRowDraft((p) => ({ ...p, semester: e.target.value === "2" ? 2 : 1 }))
-                }
-              >
-                <option value="1">Semester 1</option>
-                <option value="2">Semester 2</option>
-              </select>
-            </div>
-            <div>
-              <label>Core / Type</label>
-              <select
-                value={newRowDraft.isCore === false ? "Elective" : "Core"}
-                onChange={(e) =>
-                  setNewRowDraft((p) => ({ ...p, isCore: e.target.value === "Core" }))
-                }
-              >
-                <option value="Core">Core</option>
-                <option value="Elective">Elective</option>
-              </select>
-            </div>
-            <div>
-              <label>Level</label>
-              <input
-                type="text"
-                placeholder="100, 200, 300, 400"
-                value={newRowDraft.level || ""}
-                onChange={(e) => setNewRowDraft((p) => ({ ...p, level: e.target.value }))}
-              />
-            </div>
-            <div>
-              <label>Cohort (L100 only)</label>
-              <select
-                value={newRowDraft.cohort || ""}
-                onChange={(e) => setNewRowDraft((p) => ({ ...p, cohort: e.target.value }))}
-              >
-                <option value="">None</option>
-                <option value="C1">C1</option>
-                <option value="C2">C2</option>
-              </select>
-            </div>
-            <div>
-              <label>Academic Faculty</label>
-              <select
-                value={newRowDraft.academicFaculty || ACADEMIC_FACULTY_OPTIONS[2]}
-                onChange={(e) =>
-                  setNewRowDraft((p) => ({ ...p, academicFaculty: e.target.value }))
-                }
-              >
-                {ACADEMIC_FACULTY_OPTIONS.map((fac) => (
-                  <option key={fac} value={fac}>
-                    {fac}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label>Department</label>
-              <select
-                value={newRowDraft.department || departmentOptions[0]}
-                onChange={(e) => setNewRowDraft((p) => ({ ...p, department: e.target.value }))}
-              >
-                {departmentOptions.map((dept) => (
-                  <option key={dept} value={dept}>
-                    {dept}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label>Teachers / Lecturer</label>
-              <select
-                value={newRowDraft.faculty || facultyMembers[0]?.name}
-                onChange={(e) => setNewRowDraft((p) => ({ ...p, faculty: e.target.value }))}
-              >
-                <option value="Unassigned">Unassigned</option>
-                {facultyMembers.map((m) => (
-                  <option key={m.id} value={m.name}>
-                    {m.name} ({m.department})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label>Universal</label>
-              <select
-                value={newRowDraft.universal ? "Yes" : "No"}
-                onChange={(e) =>
-                  setNewRowDraft((p) => ({ ...p, universal: e.target.value === "Yes" }))
-                }
-              >
-                <option value="No">No</option>
-                <option value="Yes">Yes</option>
-              </select>
-            </div>
-            <div>
-              <label>Programmes / Groups</label>
-              <input
-                type="text"
-                placeholder="e.g. BSC-IT, BSC-CS"
-                value={newRowDraft.programmes || ""}
-                onChange={(e) => setNewRowDraft((p) => ({ ...p, programmes: e.target.value }))}
-              />
-            </div>
-            <div>
-              <label>Sections</label>
-              <input
-                type="number"
-                min={0}
-                max={10}
-                value={newRowDraft.sections ?? 1}
-                onChange={(e) => {
-                  const sec = Number(e.target.value);
-                  const perSec = Number(newRowDraft.lectureHours ?? 3);
-                  setNewRowDraft((p) => ({
-                    ...p,
-                    sections: sec,
-                    totalScheduledPeriods: sec * perSec,
-                  }));
-                }}
-              />
-            </div>
-            <div>
-              <label>Periods / Week (per Sec)</label>
-              <input
-                type="number"
-                min={0}
-                max={9}
-                value={newRowDraft.lectureHours ?? 3}
-                onChange={(e) => {
-                  const perSec = Number(e.target.value);
-                  const sec = Number(newRowDraft.sections ?? 1);
-                  setNewRowDraft((p) => ({
-                    ...p,
-                    lectureHours: perSec,
-                    sessionSplit: perSec === 4 ? "2+2" : String(perSec),
-                    totalScheduledPeriods: sec * perSec,
-                  }));
-                }}
-              />
-            </div>
-            <div>
-              <label>Session Split</label>
-              <input
-                type="text"
-                placeholder="e.g. 2+2 or 3"
-                value={newRowDraft.sessionSplit ?? "3"}
-                onChange={(e) => setNewRowDraft((p) => ({ ...p, sessionSplit: e.target.value }))}
-              />
-            </div>
-            <div>
-              <label>Total Scheduled Periods</label>
-              <input
-                type="number"
-                min={0}
-                max={30}
-                value={newRowDraft.totalScheduledPeriods ?? 3}
-                onChange={(e) =>
-                  setNewRowDraft((p) => ({ ...p, totalScheduledPeriods: Number(e.target.value) }))
-                }
-              />
-            </div>
-            <div>
-              <label>Credits</label>
-              <input
-                type="number"
-                min={0}
-                max={12}
-                value={newRowDraft.credits ?? 3}
-                onChange={(e) => setNewRowDraft((p) => ({ ...p, credits: Number(e.target.value) }))}
-              />
-            </div>
-            <div>
-              <label>Expected Enrollment</label>
-              <input
-                type="number"
-                min={1}
-                value={newRowDraft.enrollment ?? 45}
-                onChange={(e) =>
-                  setNewRowDraft((p) => ({ ...p, enrollment: Number(e.target.value) }))
-                }
-              />
-            </div>
-            <div>
-              <label>Scheduled</label>
-              <select
-                value={newRowDraft.scheduled === false ? "No" : "Yes"}
-                onChange={(e) =>
-                  setNewRowDraft((p) => ({ ...p, scheduled: e.target.value === "Yes" }))
-                }
-              >
-                <option value="Yes">Yes</option>
-                <option value="No">No</option>
-              </select>
-            </div>
-            <div>
-              <label>Notes</label>
-              <input
-                type="text"
-                placeholder="Sections, co-teaching, etc."
-                value={newRowDraft.notes || ""}
-                onChange={(e) => setNewRowDraft((p) => ({ ...p, notes: e.target.value }))}
-              />
-            </div>
-            <div style={{ display: "flex", alignItems: "flex-end", gap: "8px" }}>
-              <button
-                type="button"
-                className="spreadsheet-btn spreadsheet-btn--primary"
-                onClick={handleSaveNewRow}
-                style={{ flex: 1 }}
-              >
-                Save Row
-              </button>
-              <button
-                type="button"
-                className="spreadsheet-btn"
-                onClick={() => setIsAddingRow(false)}
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Responsive Course List (fits full, half-window, and mobile views) */}
-      <div className="course-list-stack">
-        {filteredCourses.length > 0 ? (
-          filteredCourses.map((c) => {
-            const isEditing = editingRowKey === c.code;
-            const level = c.level || inferCourseLevel(c.code);
-            const perSec = c.lectureHours + c.labHours;
-            const sec = c.sections ?? (c.requiresSplit ? 2 : 1);
-            const splitStr = c.sessionSplit || (perSec === 4 ? "2+2" : String(perSec));
-
-            return (
-              <article
-                key={c.code}
-                className={`course-list-card ${isEditing ? "is-editing" : ""}`}
-              >
-                <div className="course-list-card__top">
-                  <div className="course-list-card__title-block">
-                    <div className="course-list-card__badges">
-                      <strong className="course-list-card__code">{c.code}</strong>
-                      <span className="level-badge">
-                        {level.includes(";") ? level : `L${level}`}
-                      </span>
-                      <span className="course-pill">Sem {c.semester || 1}</span>
-                      <span className="course-pill">
-                        {c.isCore === false ? "Elective" : "Core"}
-                      </span>
-                      {c.universal && (
-                        <span className="course-pill course-pill--dark">Universal</span>
-                      )}
-                      <span className="course-pill">
-                        {sec} sec · {perSec}h/wk ({splitStr})
-                      </span>
-                      <span className="course-pill">{c.enrollment} students</span>
-                      <span className="course-pill">{c.credits} cr</span>
-                    </div>
-                    <h4 className="course-list-card__title">{c.title}</h4>
-                    <div className="course-list-card__meta">
-                      <span>
-                        <b>Lecturer:</b> {c.faculty || "Unassigned"}
-                      </span>
-                      <span>
-                        <b>Dept:</b> {c.department}
-                      </span>
-                      {c.programmes && (
-                        <span>
-                          <b>Programmes:</b> {c.programmes}
-                        </span>
-                      )}
-                      {c.academicFaculty && (
-                        <span>
-                          <b>Faculty:</b> {c.academicFaculty}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="course-list-card__actions">
-                    <button
-                      type="button"
-                      className={`spreadsheet-btn ${isEditing ? "spreadsheet-btn--primary" : ""}`}
-                      onClick={() => setEditingRowKey(isEditing ? null : c.code)}
-                    >
-                      {isEditing ? "Done" : "Edit"}
-                    </button>
-                    <button
-                      type="button"
-                      className="spreadsheet-delete-btn"
-                      onClick={() => setDeleteConfirmation(c)}
-                      title={`Remove ${c.code} from spreadsheet`}
-                      aria-label={`Remove course ${c.code}`}
-                    >
-                      Remove
-                    </button>
-                  </div>
+          {isAddingRow && (
+            <div className="spreadsheet-quick-add-card">
+              <div className="quick-add-title">Add New Course Row to Spreadsheet Storage</div>
+              <div className="quick-add-grid">
+                <div>
+                  <label>Course Code *</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. CS1230"
+                    value={newRowDraft.code || ""}
+                    onChange={(e) => setNewRowDraft((p) => ({ ...p, code: e.target.value }))}
+                    maxLength={32}
+                  />
                 </div>
+                <div>
+                  <label>Course Name / Title *</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Operating Systems"
+                    value={newRowDraft.title || ""}
+                    onChange={(e) => setNewRowDraft((p) => ({ ...p, title: e.target.value }))}
+                    maxLength={100}
+                  />
+                </div>
+                <div>
+                  <label>Semester</label>
+                  <select
+                    value={newRowDraft.semester === 2 ? "2" : "1"}
+                    onChange={(e) =>
+                      setNewRowDraft((p) => ({ ...p, semester: e.target.value === "2" ? 2 : 1 }))
+                    }
+                  >
+                    <option value="1">Semester 1</option>
+                    <option value="2">Semester 2</option>
+                  </select>
+                </div>
+                <div>
+                  <label>Core / Type</label>
+                  <select
+                    value={newRowDraft.isCore === false ? "Elective" : "Core"}
+                    onChange={(e) =>
+                      setNewRowDraft((p) => ({ ...p, isCore: e.target.value === "Core" }))
+                    }
+                  >
+                    <option value="Core">Core</option>
+                    <option value="Elective">Elective</option>
+                  </select>
+                </div>
+                <div className="course-audience-field">
+                  <label>Levels taught together</label>
+                  <CourseLevelSelector
+                    selectedLevels={getCourseLevels(newRowDraft)}
+                    onChange={(levels) =>
+                      setNewRowDraft((previous) => {
+                        const selectedMajors = getSelectedCourseMajors(
+                          { ...previous, levels, level: levels[0] },
+                          academicProgrammes,
+                        );
+                        return {
+                          ...previous,
+                          levels,
+                          level: levels[0],
+                          programmes: previous.universal
+                            ? previous.programmes
+                            : getProgrammeListValue(selectedMajors, academicProgrammes),
+                        };
+                      })
+                    }
+                  />
+                </div>
+                <div>
+                  <label>Cohort (L100 only)</label>
+                  <select
+                    value={newRowDraft.cohort || ""}
+                    onChange={(e) => setNewRowDraft((p) => ({ ...p, cohort: e.target.value }))}
+                  >
+                    <option value="">None</option>
+                    <option value="C1">C1</option>
+                    <option value="C2">C2</option>
+                  </select>
+                </div>
+                <div>
+                  <label>Academic Faculty</label>
+                  <select
+                    value={newRowDraft.academicFaculty || ACADEMIC_FACULTY_OPTIONS[2]}
+                    onChange={(e) =>
+                      setNewRowDraft((p) => ({ ...p, academicFaculty: e.target.value }))
+                    }
+                  >
+                    {ACADEMIC_FACULTY_OPTIONS.map((fac) => (
+                      <option key={fac} value={fac}>
+                        {fac}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label>Department</label>
+                  <select
+                    value={newRowDraft.department || departmentOptions[0]}
+                    onChange={(e) => setNewRowDraft((p) => ({ ...p, department: e.target.value }))}
+                  >
+                    {departmentOptions.map((dept) => (
+                      <option key={dept} value={dept}>
+                        {dept}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="course-audience-field">
+                  <label>Lecturers</label>
+                  <FacultySearchPicker
+                    selectedNames={getLecturerNames(newRowDraft.faculty)}
+                    facultyMembers={facultyMembers}
+                    onChange={(names) =>
+                      setNewRowDraft((p) => ({ ...p, faculty: names.join("; ") || "Unassigned" }))
+                    }
+                  />
+                </div>
+                <div className="course-audience-field">
+                  <label>Group A Lecturers (optional)</label>
+                  <FacultySearchPicker
+                    selectedNames={newRowDraft.groupLecturers?.["Group A"] ?? []}
+                    facultyMembers={facultyMembers}
+                    onChange={(names) =>
+                      setNewRowDraft((p) => ({
+                        ...p,
+                        groupLecturers: {
+                          ...p.groupLecturers,
+                          "Group A": names,
+                        },
+                      }))
+                    }
+                  />
+                </div>
+                <div className="course-audience-field">
+                  <label>Group B Lecturers (optional)</label>
+                  <FacultySearchPicker
+                    selectedNames={newRowDraft.groupLecturers?.["Group B"] ?? []}
+                    facultyMembers={facultyMembers}
+                    onChange={(names) =>
+                      setNewRowDraft((p) => ({
+                        ...p,
+                        groupLecturers: {
+                          ...p.groupLecturers,
+                          "Group B": names,
+                        },
+                      }))
+                    }
+                  />
+                </div>
+                <div>
+                  <label>Classroom Requirement</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Computing, Robotics, or leave blank"
+                    value={newRowDraft.roomRequirement ?? ""}
+                    onChange={(e) =>
+                      setNewRowDraft((p) => ({ ...p, roomRequirement: e.target.value }))
+                    }
+                  />
+                </div>
+                <div className="course-audience-field course-audience-field--wide">
+                  <label>Majors taking this course</label>
+                  <CourseMajorSelector
+                    universal={Boolean(newRowDraft.universal)}
+                    selectedMajors={getSelectedCourseMajors(newRowDraft, academicProgrammes)}
+                    selectedLevels={getCourseLevels(newRowDraft)}
+                    academicProgrammes={academicProgrammes}
+                    onUniversalChange={(universal) =>
+                      setNewRowDraft((p) => ({
+                        ...p,
+                        universal,
+                        programmes: universal ? "" : p.programmes?.trim() || "BSC-CS",
+                      }))
+                    }
+                    onMajorsChange={(majors) =>
+                      setNewRowDraft((p) => ({
+                        ...p,
+                        universal: false,
+                        programmes: getProgrammeListValue(majors, academicProgrammes),
+                      }))
+                    }
+                  />
+                </div>
+                <div>
+                  <label>Teaching Periods per Week</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={9}
+                    value={
+                      Number(newRowDraft.lectureHours ?? 3) + Number(newRowDraft.labHours ?? 0)
+                    }
+                    onChange={(e) => {
+                      const periods = Number(e.target.value);
+                      setNewRowDraft((p) => ({
+                        ...p,
+                        lectureHours: periods,
+                        labHours: 0,
+                        sessionSplit: deriveSessionDistribution(periods).join("+"),
+                        totalScheduledPeriods: periods,
+                      }));
+                    }}
+                  />
+                </div>
+                <p className="auto-gen-room-capacity-note">
+                  Session lengths, enrollment, and Group A/B assignments are calculated
+                  automatically from teaching periods and the selected term populations.
+                </p>
+                <div>
+                  <label>Scheduled</label>
+                  <select
+                    value={newRowDraft.scheduled === false ? "No" : "Yes"}
+                    onChange={(e) =>
+                      setNewRowDraft((p) => ({ ...p, scheduled: e.target.value === "Yes" }))
+                    }
+                  >
+                    <option value="Yes">Yes</option>
+                    <option value="No">No</option>
+                  </select>
+                </div>
+                <div>
+                  <label>Notes</label>
+                  <input
+                    type="text"
+                    placeholder="Sections, co-teaching, etc."
+                    value={newRowDraft.notes || ""}
+                    onChange={(e) => setNewRowDraft((p) => ({ ...p, notes: e.target.value }))}
+                  />
+                </div>
+                <div style={{ display: "flex", alignItems: "flex-end", gap: "8px" }}>
+                  <button
+                    type="button"
+                    className="spreadsheet-btn spreadsheet-btn--primary"
+                    onClick={handleSaveNewRow}
+                    style={{ flex: 1 }}
+                  >
+                    Save Row
+                  </button>
+                  <button
+                    type="button"
+                    className="spreadsheet-btn"
+                    onClick={() => setIsAddingRow(false)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
-                {isEditing && (
-                  <div className="course-list-edit-grid">
-                    <label>
-                      <span>Course Name</span>
-                      <input
-                        type="text"
-                        value={c.title}
-                        onChange={(e) => handleCellChange(c.code, "title", e.target.value)}
-                      />
-                    </label>
-                    <label>
-                      <span>Semester</span>
-                      <select
-                        value={c.semester === 2 ? "2" : "1"}
-                        onChange={(e) =>
-                          handleCellChange(c.code, "semester", e.target.value === "2" ? 2 : 1)
-                        }
-                      >
-                        <option value="1">Semester 1</option>
-                        <option value="2">Semester 2</option>
-                      </select>
-                    </label>
-                    <label>
-                      <span>Core / Elective</span>
-                      <select
-                        value={c.isCore === false ? "Elective" : "Core"}
-                        onChange={(e) =>
-                          handleCellChange(c.code, "isCore", e.target.value === "Core")
-                        }
-                      >
-                        <option value="Core">Core</option>
-                        <option value="Elective">Elective</option>
-                      </select>
-                    </label>
-                    <label>
-                      <span>Level</span>
-                      <input
-                        type="text"
-                        value={level}
-                        onChange={(e) => handleCellChange(c.code, "level", e.target.value)}
-                      />
-                    </label>
-                    <label>
-                      <span>Lecturer(s)</span>
-                      <input
-                        type="text"
-                        value={c.faculty}
-                        list="lecturer-options-list"
-                        onChange={(e) => handleCellChange(c.code, "faculty", e.target.value)}
-                      />
-                    </label>
-                    <label>
-                      <span>Department</span>
-                      <select
-                        value={c.department}
-                        onChange={(e) => handleCellChange(c.code, "department", e.target.value)}
-                      >
-                        {departmentOptions.map((dept) => (
-                          <option key={dept} value={dept}>
-                            {dept}
-                          </option>
-                        ))}
-                        {!departmentOptions.includes(c.department) && (
-                          <option value={c.department}>{c.department}</option>
-                        )}
-                      </select>
-                    </label>
-                    <label>
-                      <span>Faculty</span>
-                      <select
-                        value={c.academicFaculty || ""}
-                        onChange={(e) =>
-                          handleCellChange(c.code, "academicFaculty", e.target.value)
-                        }
-                      >
-                        <option value="">—</option>
-                        {ACADEMIC_FACULTY_OPTIONS.map((fac) => (
-                          <option key={fac} value={fac}>
-                            {fac}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      <span>Universal</span>
-                      <select
-                        value={c.universal ? "Yes" : "No"}
-                        onChange={(e) =>
-                          handleCellChange(c.code, "universal", e.target.value === "Yes")
-                        }
-                      >
-                        <option value="No">No</option>
-                        <option value="Yes">Yes</option>
-                      </select>
-                    </label>
-                    <label>
-                      <span>Programmes / Groups</span>
-                      <input
-                        type="text"
-                        value={c.programmes || ""}
-                        onChange={(e) => handleCellChange(c.code, "programmes", e.target.value)}
-                      />
-                    </label>
-                    <label>
-                      <span>Sections</span>
-                      <input
-                        type="number"
-                        min={0}
-                        value={sec}
-                        onChange={(e) =>
-                          handleCellChange(c.code, "sections", Number(e.target.value))
-                        }
-                      />
-                    </label>
-                    <label>
-                      <span>Periods / Week</span>
-                      <input
-                        type="number"
-                        min={0}
-                        value={perSec}
-                        onChange={(e) =>
-                          handleCellChange(c.code, "lectureHours", Number(e.target.value))
-                        }
-                      />
-                    </label>
-                    <label>
-                      <span>Session Split</span>
-                      <input
-                        type="text"
-                        value={splitStr}
-                        onChange={(e) => handleCellChange(c.code, "sessionSplit", e.target.value)}
-                      />
-                    </label>
-                    <label>
-                      <span>Credits</span>
-                      <input
-                        type="number"
-                        value={c.credits}
-                        onChange={(e) =>
-                          handleCellChange(c.code, "credits", Number(e.target.value))
-                        }
-                      />
-                    </label>
-                    <label>
-                      <span>Students Taking Course</span>
-                      <input
-                        type="number"
-                        min={1}
-                        value={c.enrollment}
-                        onChange={(e) =>
-                          handleCellChange(c.code, "enrollment", Number(e.target.value))
-                        }
-                      />
-                    </label>
-                  </div>
-                )}
-              </article>
-            );
-          })
-        ) : (
-          <div className="empty-spreadsheet-msg">
-            No courses found matching &ldquo;{search}&rdquo;. You can add courses by uploading a
-            spreadsheet or clicking &ldquo;+ Add Course&rdquo;.
+          {/* Responsive Course List (fits full, half-window, and mobile views) */}
+          <div className="course-list-stack">
+            {filteredCourses.length > 0 ? (
+              filteredCourses.map((c, index) => {
+                const isEditing = editingRowKey === c.code;
+                const levels = getCourseLevels(c);
+                const perSec = c.lectureHours + c.labHours;
+                const splitStr = deriveSessionDistribution(perSec).join("+");
+
+                return (
+                  <article
+                    key={getCourseRowKey(c, index)}
+                    className={`course-list-card ${isEditing ? "is-editing" : ""}`}
+                  >
+                    <div className="course-list-card__top">
+                      <div className="course-list-card__title-block">
+                        <div className="course-list-card__badges">
+                          <strong className="course-list-card__code">{c.code}</strong>
+                          <span className="level-badge">
+                            {levels.map((level) => `L${level}`).join(" + ")}
+                          </span>
+                          <span className="course-pill">Sem {c.semester || 1}</span>
+                          <span className="course-pill">
+                            {c.isCore === false ? "Elective" : "Core"}
+                          </span>
+                          {(c.universal || !c.programmes?.trim()) && (
+                            <span className="course-pill course-pill--dark">Universal</span>
+                          )}
+                          <span className="course-pill">Grouping automatic</span>
+                          <span className="course-pill">
+                            {perSec}h/wk ({splitStr})
+                          </span>
+                          <span className="course-pill">Enrollment from population</span>
+                        </div>
+                        <h4 className="course-list-card__title">{c.title}</h4>
+                        <div className="course-list-card__meta">
+                          <span>
+                            <b>Lecturer:</b> {c.faculty || "Unassigned"}
+                          </span>
+                          <span>
+                            <b>Dept:</b> {c.department}
+                          </span>
+                          {c.programmes && (
+                            <span>
+                              <b>Programmes:</b> {c.programmes}
+                            </span>
+                          )}
+                          {c.academicFaculty && (
+                            <span>
+                              <b>Faculty:</b> {c.academicFaculty}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="course-list-card__actions">
+                        <button
+                          type="button"
+                          className={`spreadsheet-btn ${isEditing ? "spreadsheet-btn--primary" : ""}`}
+                          onClick={() => setEditingRowKey(isEditing ? null : c.code)}
+                        >
+                          {isEditing ? "Done" : "Edit"}
+                        </button>
+                        <button
+                          type="button"
+                          className="spreadsheet-delete-btn"
+                          onClick={() => setDeleteConfirmation(c)}
+                          title={`Remove ${c.code} from spreadsheet`}
+                          aria-label={`Remove course ${c.code}`}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+
+                    {isEditing && (
+                      <div className="course-list-edit">
+                        <section className="course-list-edit__section">
+                          <div className="course-list-edit__heading">
+                            <strong>Course details</strong>
+                            <span>Identify the course and when it is taught.</span>
+                          </div>
+                          <div className="course-list-edit__grid">
+                            <label>
+                              <span>Course name</span>
+                              <input
+                                type="text"
+                                value={c.title}
+                                onChange={(e) =>
+                                  handleCellChange(c.code, "title", e.target.value)
+                                }
+                              />
+                            </label>
+                            <label>
+                              <span>Semester</span>
+                              <select
+                                value={c.semester === 2 ? "2" : "1"}
+                                onChange={(e) =>
+                                  handleCellChange(
+                                    c.code,
+                                    "semester",
+                                    e.target.value === "2" ? 2 : 1,
+                                  )
+                                }
+                              >
+                                <option value="1">Semester 1</option>
+                                <option value="2">Semester 2</option>
+                              </select>
+                            </label>
+                            <label>
+                              <span>Course classification</span>
+                              <select
+                                value={c.isCore === false ? "Elective" : "Core"}
+                                onChange={(e) =>
+                                  handleCellChange(c.code, "isCore", e.target.value === "Core")
+                                }
+                              >
+                                <option value="Core">Core course</option>
+                                <option value="Elective">Elective course</option>
+                              </select>
+                            </label>
+                            {c.isCore === false && (
+                              <label>
+                                <span>Elective track</span>
+                                <select
+                                  value={c.electiveTrack ?? ""}
+                                  onChange={(e) =>
+                                    handleCellChange(c.code, "electiveTrack", e.target.value)
+                                  }
+                                >
+                                  <option value="">Select a track</option>
+                                  {electiveTracks
+                                    .filter((track) =>
+                                      c.universal ||
+                                      getCourseMajorCodes(c.programmes, c.universal).includes(
+                                        track.major,
+                                      ),
+                                    )
+                                    .map((track) => (
+                                      <option
+                                        key={`${track.major}-${track.name}`}
+                                        value={track.name}
+                                      >
+                                        {track.name} ({track.major})
+                                      </option>
+                                    ))}
+                                </select>
+                              </label>
+                            )}
+                          </div>
+                        </section>
+
+                        <section className="course-list-edit__section">
+                          <div className="course-list-edit__heading">
+                            <strong>Academic association</strong>
+                            <span>Select the levels and majors that take this course.</span>
+                          </div>
+                          <div className="course-list-edit__grid">
+                            <div className="course-audience-field">
+                              <span>Levels taught together</span>
+                              <CourseLevelSelector
+                                selectedLevels={levels}
+                                onChange={(nextLevels) =>
+                                  handleCourseLevelsChange(c.code, nextLevels)
+                                }
+                              />
+                            </div>
+                            <div className="course-audience-field course-audience-field--wide">
+                              <span>Majors taking this course</span>
+                              <CourseMajorSelector
+                                universal={Boolean(c.universal) || !c.programmes?.trim()}
+                                selectedMajors={getSelectedCourseMajors(c, academicProgrammes)}
+                                selectedLevels={getCourseLevels(c)}
+                                academicProgrammes={academicProgrammes}
+                                onUniversalChange={(universal) =>
+                                  handleCourseAudienceChange(
+                                    c.code,
+                                    universal,
+                                    universal ? "" : c.programmes?.trim() || "BSC-CS",
+                                  )
+                                }
+                                onMajorsChange={(majors) =>
+                                  handleCourseAudienceChange(
+                                    c.code,
+                                    false,
+                                    getProgrammeListValue(majors, academicProgrammes),
+                                  )
+                                }
+                              />
+                            </div>
+                          </div>
+                        </section>
+
+                        <section className="course-list-edit__section">
+                          <div className="course-list-edit__heading">
+                            <strong>Teaching and staffing</strong>
+                            <span>Periods are calculated; lecturer assignments remain editable.</span>
+                          </div>
+                          <div className="course-list-edit__grid">
+                            <label>
+                              <span>Teaching periods per week</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={9}
+                                value={perSec}
+                                onChange={(e) =>
+                                  handleCellChange(
+                                    c.code,
+                                    "lectureHours",
+                                    Math.max(0, Number(e.target.value) - c.labHours),
+                                  )
+                                }
+                              />
+                            </label>
+                            <div className="course-audience-field">
+                              <span>Course lecturers</span>
+                              <FacultySearchPicker
+                                selectedNames={getLecturerNames(c.faculty)}
+                                facultyMembers={facultyMembers}
+                                onChange={(names) =>
+                                  handleCellChange(
+                                    c.code,
+                                    "faculty",
+                                    names.join("; ") || "Unassigned",
+                                  )
+                                }
+                              />
+                            </div>
+                            <div className="course-audience-field">
+                              <span>Group A lecturers (optional)</span>
+                              <FacultySearchPicker
+                                selectedNames={c.groupLecturers?.["Group A"] ?? []}
+                                facultyMembers={facultyMembers}
+                                onChange={(names) =>
+                                  handleCellChange(c.code, "groupLecturers", {
+                                    ...c.groupLecturers,
+                                    "Group A": names,
+                                  })
+                                }
+                              />
+                            </div>
+                            <div className="course-audience-field">
+                              <span>Group B lecturers (optional)</span>
+                              <FacultySearchPicker
+                                selectedNames={c.groupLecturers?.["Group B"] ?? []}
+                                facultyMembers={facultyMembers}
+                                onChange={(names) =>
+                                  handleCellChange(c.code, "groupLecturers", {
+                                    ...c.groupLecturers,
+                                    "Group B": names,
+                                  })
+                                }
+                              />
+                            </div>
+                          </div>
+                        </section>
+
+                        <section className="course-list-edit__section">
+                          <div className="course-list-edit__heading">
+                            <strong>Classroom and administration</strong>
+                            <span>Specify any physical requirement and the owning department.</span>
+                          </div>
+                          <div className="course-list-edit__grid">
+                            <label>
+                              <span>Classroom requirement</span>
+                              <input
+                                type="text"
+                                value={c.roomRequirement ?? ""}
+                                placeholder="For example: Computing, Robotics, or leave blank"
+                                onChange={(e) =>
+                                  handleCellChange(c.code, "roomRequirement", e.target.value)
+                                }
+                              />
+                            </label>
+                            <label>
+                              <span>Department</span>
+                              <select
+                                value={c.department}
+                                onChange={(e) =>
+                                  handleCellChange(c.code, "department", e.target.value)
+                                }
+                              >
+                                {departmentOptions.map((dept) => (
+                                  <option key={dept} value={dept}>
+                                    {dept}
+                                  </option>
+                                ))}
+                                {!departmentOptions.includes(c.department) && (
+                                  <option value={c.department}>{c.department}</option>
+                                )}
+                              </select>
+                            </label>
+                            <label>
+                              <span>Faculty</span>
+                              <select
+                                value={c.academicFaculty || ""}
+                                onChange={(e) =>
+                                  handleCellChange(c.code, "academicFaculty", e.target.value)
+                                }
+                              >
+                                <option value="">—</option>
+                                {ACADEMIC_FACULTY_OPTIONS.map((fac) => (
+                                  <option key={fac} value={fac}>
+                                    {fac}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          </div>
+                        </section>
+
+                        <div className="course-list-edit__summary">
+                          <strong>Calculated automatically</strong>
+                          <span>{splitStr} session split</span>
+                          <span>Enrollment from current-term populations</span>
+                          <span>Group A/B only when classroom capacity requires it</span>
+                        </div>
+                      </div>
+                    )}
+                  </article>
+                );
+              })
+            ) : (
+              <div className="empty-spreadsheet-msg">
+                No courses found matching &ldquo;{search}&rdquo;. You can add courses by uploading a
+                spreadsheet or clicking &ldquo;+ Add Course&rdquo;.
+              </div>
+            )}
           </div>
-        )}
-        <datalist id="lecturer-options-list">
-          {facultyMembers.map((m) => (
-            <option key={m.id} value={m.name} />
-          ))}
-        </datalist>
-      </div>
 
-      {/* Footer Info Bar */}
-      <div className="spreadsheet-footer-bar">
-        <span>
-          Showing <strong>{filteredCourses.length}</strong> of <strong>{courses.length}</strong> courses
-          in master curriculum.
-        </span>
-        <span style={{ color: "#666", fontSize: "11.5px" }}>
-          Click Edit on any course card to update fields inline.
-        </span>
-      </div>
+          {/* Footer Info Bar */}
+          <div className="spreadsheet-footer-bar">
+            <span>
+              Showing <strong>{filteredCourses.length}</strong> of <strong>{courses.length}</strong>{" "}
+              courses in master curriculum.
+            </span>
+            <span style={{ color: "#666", fontSize: "11.5px" }}>
+              Click Edit on any course card to update fields inline.
+            </span>
+          </div>
         </>
       )}
 
@@ -1685,30 +2027,6 @@ export default function CourseSpreadsheetManager({
             </div>
 
             <div className="toolbar-right">
-              {onUndo && onRedo && (
-                <>
-                  <button
-                    type="button"
-                    className="spreadsheet-btn"
-                    onClick={onUndo}
-                    disabled={!canUndo}
-                    title="Undo last change (Ctrl+Z)"
-                    style={{ opacity: canUndo ? 1 : 0.45 }}
-                  >
-                    ↶ Undo
-                  </button>
-                  <button
-                    type="button"
-                    className="spreadsheet-btn"
-                    onClick={onRedo}
-                    disabled={!canRedo}
-                    title="Redo last undone change (Ctrl+Y)"
-                    style={{ opacity: canRedo ? 1 : 0.45 }}
-                  >
-                    ↷ Redo
-                  </button>
-                </>
-              )}
               <input
                 type="file"
                 ref={lecturerFileInputRef}
@@ -1731,11 +2049,7 @@ export default function CourseSpreadsheetManager({
               >
                 {isImporting ? "Importing..." : "Upload Lecturers"}
               </button>
-              <button
-                type="button"
-                className="spreadsheet-btn"
-                onClick={handleExportLecturersCSV}
-              >
+              <button type="button" className="spreadsheet-btn" onClick={handleExportLecturersCSV}>
                 Export CSV
               </button>
               <button
@@ -1777,10 +2091,10 @@ export default function CourseSpreadsheetManager({
                   </select>
                 </div>
                 <div>
-                  <label>Email (optional)</label>
+                  <label>School Email (@acity.edu.gh)</label>
                   <input
                     type="email"
-                    placeholder="auto-generated if blank"
+                    placeholder="e.g. lecturer@example.invalid (auto-generated if blank)"
                     value={newLecturerDraft.email}
                     onChange={(e) => setNewLecturerDraft((p) => ({ ...p, email: e.target.value }))}
                   />
@@ -1798,17 +2112,6 @@ export default function CourseSpreadsheetManager({
                         ...p,
                         coursesHandled: nextNames.join("; "),
                       }))
-                    }
-                  />
-                </div>
-                <div>
-                  <label>Unavailable Days / Slots</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Mon, Fri (Committee)"
-                    value={newLecturerDraft.unavailableDays}
-                    onChange={(e) =>
-                      setNewLecturerDraft((p) => ({ ...p, unavailableDays: e.target.value }))
                     }
                   />
                 </div>
@@ -1856,6 +2159,91 @@ export default function CourseSpreadsheetManager({
                               Unavailable: {unavailStr}
                             </span>
                           )}
+                          {pendingImport &&
+                            createPortal(
+                              <div
+                                role="dialog"
+                                aria-modal="true"
+                                aria-label="Spreadsheet import preview"
+                                style={{
+                                  position: "fixed",
+                                  inset: 0,
+                                  zIndex: 1000,
+                                  background: "rgba(15,23,42,.55)",
+                                  display: "grid",
+                                  placeItems: "center",
+                                  padding: "20px",
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    width: "min(920px, 100%)",
+                                    maxHeight: "80vh",
+                                    overflow: "auto",
+                                    background: "#fff",
+                                    borderRadius: "14px",
+                                    padding: "20px",
+                                    boxShadow: "0 24px 60px rgba(15,23,42,.25)",
+                                  }}
+                                >
+                                  <h3 style={{ marginTop: 0 }}>Preview spreadsheet import</h3>
+                                  <p style={{ color: "#475569", fontSize: "13px" }}>
+                                    {pendingImport.fileName}:{" "}
+                                    {pendingImport.kind === "courses"
+                                      ? `${pendingImport.result.importedCount} new courses and ${pendingImport.result.updatedCount} updates`
+                                      : `${pendingImport.result.addedCount} new lecturers and ${pendingImport.result.updatedCount} updates`}
+                                    . Existing records are updated only after you confirm.
+                                  </p>
+                                  <div style={{ overflowX: "auto", border: "1px solid #e2e8f0", borderRadius: "8px" }}>
+                                    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "12px" }}>
+                                      <tbody>
+                                        {pendingImport.rows.slice(0, 6).map((row, rowIndex) => (
+                                          <tr key={`${row.join("-")}-${rowIndex}`}>
+                                            {row.slice(0, 10).map((cell, cellIndex) => (
+                                              <td
+                                                key={`${cell}-${cellIndex}`}
+                                                style={{
+                                                  padding: "8px",
+                                                  borderBottom: "1px solid #e2e8f0",
+                                                  fontWeight: rowIndex === 0 ? 700 : 400,
+                                                  whiteSpace: "nowrap",
+                                                }}
+                                              >
+                                                {cell || "-"}
+                                              </td>
+                                            ))}
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                  <div
+                                    style={{
+                                      display: "flex",
+                                      justifyContent: "flex-end",
+                                      gap: "8px",
+                                      marginTop: "16px",
+                                    }}
+                                  >
+                                    <button
+                                      type="button"
+                                      className="spreadsheet-btn"
+                                      onClick={() => setPendingImport(null)}
+                                    >
+                                      Cancel
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="spreadsheet-btn spreadsheet-btn--primary"
+                                      onClick={confirmPendingImport}
+                                    >
+                                      Confirm Import
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>,
+                              document.body,
+                            )}
                         </div>
                         <div className="course-list-card__meta">
                           <span>
@@ -1931,20 +2319,11 @@ export default function CourseSpreadsheetManager({
                           <CourseNameSearchPicker
                             selectedNames={getLecturerCourseNames(m)}
                             allCourses={courses}
-                            onChange={(nextNames) => handleUpdateLecturerCourseList(m.id, nextNames)}
-                          />
-                        </div>
-                        <label>
-                          <span>Unavailable Days / Slots</span>
-                          <input
-                            type="text"
-                            placeholder="e.g. Mon, Fri (Committee)"
-                            defaultValue={unavailStr}
-                            onBlur={(e) =>
-                              handleUpdateLecturerUnavailability(m.id, e.target.value)
+                            onChange={(nextNames) =>
+                              handleUpdateLecturerCourseList(m.id, nextNames)
                             }
                           />
-                        </label>
+                        </div>
                       </div>
                     )}
                   </article>
@@ -1967,6 +2346,7 @@ export default function CourseSpreadsheetManager({
         <RoomFacilityManager
           rooms={rooms}
           setRooms={setRooms}
+          courses={courses}
           events={events}
           setEvents={setEvents}
           onNotify={onNotify}
@@ -1981,52 +2361,52 @@ export default function CourseSpreadsheetManager({
       {deleteConfirmation &&
         createPortal(
           <div className="modal-backdrop" onClick={() => setDeleteConfirmation(null)}>
-          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>Remove Course from Spreadsheet?</h3>
-              <button
-                type="button"
-                className="modal-close"
-                onClick={() => setDeleteConfirmation(null)}
-              >
-                &times;
-              </button>
+            <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+              <div className="modal-header">
+                <h3>Remove Course from Spreadsheet?</h3>
+                <button
+                  type="button"
+                  className="modal-close"
+                  onClick={() => setDeleteConfirmation(null)}
+                >
+                  &times;
+                </button>
+              </div>
+              <div className="modal-body">
+                <p>
+                  Are you sure you want to remove <strong>{deleteConfirmation.code}</strong> (
+                  <em>{deleteConfirmation.title}</em>)?
+                </p>
+                {events.some(
+                  (ev) =>
+                    ev.code.toLowerCase().replace(/\s+/g, "") ===
+                    deleteConfirmation.code.toLowerCase().replace(/\s+/g, ""),
+                ) && (
+                  <div className="modal-warning-box">
+                    <strong>Timetable Notice:</strong> This course is currently scheduled in active
+                    timetable periods. Removing it will automatically clear those scheduled sessions
+                    from the timetable.
+                  </div>
+                )}
+              </div>
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="spreadsheet-btn"
+                  onClick={() => setDeleteConfirmation(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="spreadsheet-btn spreadsheet-btn--danger"
+                  onClick={() => handleConfirmDelete(deleteConfirmation)}
+                >
+                  Confirm Remove
+                </button>
+              </div>
             </div>
-            <div className="modal-body">
-              <p>
-                Are you sure you want to remove <strong>{deleteConfirmation.code}</strong> (
-                <em>{deleteConfirmation.title}</em>)?
-              </p>
-              {events.some(
-                (ev) =>
-                  ev.code.toLowerCase().replace(/\s+/g, "") ===
-                  deleteConfirmation.code.toLowerCase().replace(/\s+/g, ""),
-              ) && (
-                <div className="modal-warning-box">
-                  <strong>Timetable Notice:</strong> This course is currently scheduled in active
-                  timetable periods. Removing it will automatically clear those scheduled sessions from
-                  the timetable.
-                </div>
-              )}
-            </div>
-            <div className="modal-footer">
-              <button
-                type="button"
-                className="spreadsheet-btn"
-                onClick={() => setDeleteConfirmation(null)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="spreadsheet-btn spreadsheet-btn--danger"
-                onClick={() => handleConfirmDelete(deleteConfirmation)}
-              >
-                Confirm Remove
-              </button>
-            </div>
-          </div>
-        </div>,
+          </div>,
           document.body,
         )}
     </div>

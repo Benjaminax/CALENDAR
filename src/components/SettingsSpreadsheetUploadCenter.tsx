@@ -1,5 +1,11 @@
 import React, { useState, useRef } from "react";
-import type { CourseData, FacultyMember, RoomFacility, TimetableEvent } from "../App";
+import type {
+  CourseData,
+  FacultyMember,
+  RoomFacility,
+  TimetableEvent,
+  TimetableEventsSetter,
+} from "../App";
 import {
   readSpreadsheetFile,
   downloadCSV,
@@ -8,6 +14,7 @@ import {
   parseRoomsFromSpreadsheetRows,
   formatUnavailabilityString,
 } from "../lib/csvSpreadsheetUtils";
+import { getCourseLevels } from "../lib/courseProgrammes";
 import type { AutoSaveStatus, UploadedSpreadsheetsState } from "../lib/mongoSync";
 
 interface SettingsSpreadsheetUploadCenterProps {
@@ -16,7 +23,7 @@ interface SettingsSpreadsheetUploadCenterProps {
   rooms: RoomFacility[];
   setRooms: React.Dispatch<React.SetStateAction<RoomFacility[]>>;
   events: TimetableEvent[];
-  setEvents: React.Dispatch<React.SetStateAction<TimetableEvent[]>>;
+  setEvents: TimetableEventsSetter;
   departmentOptions: string[];
   facultyMembers: FacultyMember[];
   setFacultyMembers?: React.Dispatch<React.SetStateAction<FacultyMember[]>>;
@@ -24,7 +31,7 @@ interface SettingsSpreadsheetUploadCenterProps {
   academicYear: string;
   uploadedSpreadsheets?: UploadedSpreadsheetsState;
   setUploadedSpreadsheets?: React.Dispatch<React.SetStateAction<UploadedSpreadsheetsState>>;
-  cloudStatus?: "checking" | "connected" | "local";
+  cloudStatus?: "checking" | "connected" | "local" | "error";
   autoSaveStatus?: AutoSaveStatus;
   onNotify: (message: string, type: "success" | "error" | "info") => void;
   onNavigate?: (tab: string) => void;
@@ -36,6 +43,8 @@ export default function SettingsSpreadsheetUploadCenter({
   setCourses,
   rooms,
   setRooms,
+  events,
+  setEvents,
   facultyMembers,
   setFacultyMembers,
   uploadedSpreadsheets = {},
@@ -100,9 +109,15 @@ export default function SettingsSpreadsheetUploadCenter({
   const dbSyncLabel =
     autoSaveStatus === "saving"
       ? "Saving to database..."
-      : cloudStatus === "connected"
-        ? "Saved to MongoDB"
-        : "Saved locally";
+      : autoSaveStatus === "conflict"
+        ? "Cloud data changed elsewhere; reload before saving"
+        : autoSaveStatus === "error"
+          ? "Cloud save failed; changes may not be synced"
+          : cloudStatus === "error"
+            ? "Cloud unavailable; using local storage"
+            : cloudStatus === "connected"
+              ? "Saved to MongoDB"
+              : "Saved locally";
 
   // 1. Upload Course Master Spreadsheet
   const handleCourseFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -198,9 +213,27 @@ export default function SettingsSpreadsheetUploadCenter({
     try {
       const rows = await readSpreadsheetRows(file);
       const res = parseRoomsFromSpreadsheetRows(rows, rooms);
+      const maintenanceRoomCodes = new Set(
+        res.mergedRooms.filter((room) => room.status === "Maintenance").map((room) => room.code),
+      );
+      const assignedEvents = events.filter(
+        (event) => !event.onlineMeeting && maintenanceRoomCodes.has(event.room),
+      );
+      if (assignedEvents.length > 0) {
+        const eventsUpdated = setEvents((prev) =>
+          prev.map((event) =>
+            !event.onlineMeeting && maintenanceRoomCodes.has(event.room)
+              ? { ...event, room: "" }
+              : event,
+          ),
+        );
+        if (!eventsUpdated) {
+          throw new Error("Could not clear timetable room assignments for maintenance rooms.");
+        }
+      }
       setRooms(res.mergedRooms);
       recordSpreadsheetUpload("rooms", file.name, res.mergedRooms.length);
-      const msg = `Processed ${file.name}: ${res.addedCount} classrooms added, ${res.updatedCount} updated (${res.mergedRooms.length} total).`;
+      const msg = `Processed ${file.name}: ${res.addedCount} classrooms added, ${res.updatedCount} updated (${res.mergedRooms.length} total).${assignedEvents.length > 0 ? ` Cleared ${assignedEvents.length} timetable room assignment(s) for maintenance rooms.` : ""}`;
       setLastRoomUploadMsg(msg);
       onNotify(msg, "success");
       onNavigate?.("Facilities");
@@ -227,15 +260,16 @@ export default function SettingsSpreadsheetUploadCenter({
         "Course Name",
         "Semester",
         "Core",
-        "Level",
+        "Levels",
         "Faculty",
         "Department",
         "Universal",
-        "Programmes / Groups",
+        "Majors",
         "Sections",
         "Periods / Week (per Section)",
         "Session Split",
         "Credits",
+        "Students",
         "Teachers",
       ],
       courses.map((c) => [
@@ -243,7 +277,7 @@ export default function SettingsSpreadsheetUploadCenter({
         c.title,
         c.semester === 2 ? "Semester 2" : "Semester 1",
         c.isCore === false ? "Elective" : "Core",
-        c.level || "100",
+        getCourseLevels(c).join("; ") || c.level || "100",
         c.academicFaculty || "",
         c.department || "",
         c.universal ? "Yes" : "No",
@@ -252,6 +286,7 @@ export default function SettingsSpreadsheetUploadCenter({
         c.lectureHours + c.labHours,
         c.sessionSplit || "",
         c.credits ?? 3,
+        c.enrollment,
         c.faculty || "",
       ]),
     );
@@ -325,15 +360,16 @@ export default function SettingsSpreadsheetUploadCenter({
         "Course Name",
         "Semester",
         "Core",
-        "Level",
+        "Levels",
         "Faculty",
         "Department",
         "Universal",
-        "Programmes / Groups",
+        "Majors",
         "Sections",
         "Periods / Week (per Section)",
         "Session Split",
         "Credits",
+        "Students",
         "Teachers",
       ],
       [
@@ -351,6 +387,7 @@ export default function SettingsSpreadsheetUploadCenter({
           4,
           "2+2",
           3,
+          45,
           "Kwesi Crankson",
         ],
       ],
@@ -370,17 +407,17 @@ export default function SettingsSpreadsheetUploadCenter({
       ],
       [
         [
-          "Kwesi Crankson",
-          "Informatics & Computer Science",
-          "k.crankson@acity.edu.gh",
+          "Sample Lecturer One",
+          "Academic Department",
+          "lecturer.one@example.invalid",
           "CS4134; CS1230",
           12,
           "Fri (Committee)",
         ],
         [
-          "Dr. Grace Oletu",
-          "Cyber Security & Networks",
-          "g.oletu@acity.edu.gh",
+          "Sample Lecturer Two",
+          "Academic Department",
+          "lecturer.two@example.invalid",
           "CS4135; CS3120",
           14,
           "Mon P1; Wed",
@@ -462,7 +499,7 @@ export default function SettingsSpreadsheetUploadCenter({
             </div>
             <p className="upload-card-desc">
               Auto-reads Course Code, Name, <strong>Semester</strong>, <strong>Core</strong>,
-              Level, Programmes, Sections, Split, and Teachers.
+              selected Levels, Majors, Sections, Split, enrollment, and Teachers.
             </p>
           </div>
 
@@ -485,9 +522,7 @@ export default function SettingsSpreadsheetUploadCenter({
           >
             <i className="hgi-stroke hgi-cloud-upload" aria-hidden="true" />
             <span>
-              {isUploadingCourses
-                ? "Processing spreadsheet..."
-                : "Drop courses .xlsx or .csv here"}
+              {isUploadingCourses ? "Processing spreadsheet..." : "Drop courses .xlsx or .csv here"}
             </span>
           </div>
 
@@ -498,7 +533,11 @@ export default function SettingsSpreadsheetUploadCenter({
               onClick={() => courseFileInputRef.current?.click()}
               disabled={isUploadingCourses}
             >
-              {isUploadingCourses ? "Processing..." : uploadedSpreadsheets.courses ? "Replace Courses" : "Upload Courses"}
+              {isUploadingCourses
+                ? "Processing..."
+                : uploadedSpreadsheets.courses
+                  ? "Replace Courses"
+                  : "Upload Courses"}
             </button>
             {courses.length > 0 && (
               <button
@@ -535,9 +574,7 @@ export default function SettingsSpreadsheetUploadCenter({
             </div>
           )}
 
-          {lastCourseUploadMsg && (
-            <div className="upload-success-strip">{lastCourseUploadMsg}</div>
-          )}
+          {lastCourseUploadMsg && <div className="upload-success-strip">{lastCourseUploadMsg}</div>}
         </div>
 
         {/* Card 2: Lecturers & Unavailability */}
@@ -608,7 +645,11 @@ export default function SettingsSpreadsheetUploadCenter({
               onClick={() => lecturerFileInputRef.current?.click()}
               disabled={isUploadingLecturers}
             >
-              {isUploadingLecturers ? "Processing..." : uploadedSpreadsheets.lecturers ? "Replace Lecturers" : "Upload Lecturers"}
+              {isUploadingLecturers
+                ? "Processing..."
+                : uploadedSpreadsheets.lecturers
+                  ? "Replace Lecturers"
+                  : "Upload Lecturers"}
             </button>
             {facultyMembers.length > 0 && (
               <button
@@ -716,7 +757,11 @@ export default function SettingsSpreadsheetUploadCenter({
               onClick={() => roomFileInputRef.current?.click()}
               disabled={isUploadingRooms}
             >
-              {isUploadingRooms ? "Processing..." : uploadedSpreadsheets.rooms ? "Replace Rooms" : "Upload Rooms"}
+              {isUploadingRooms
+                ? "Processing..."
+                : uploadedSpreadsheets.rooms
+                  ? "Replace Rooms"
+                  : "Upload Rooms"}
             </button>
             {rooms.length > 0 && (
               <button

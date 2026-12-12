@@ -143,7 +143,9 @@ export function parseCoursesFromSpreadsheetRows(
   );
   const cohortIdx = headers.findIndex((h) => h.includes("cohort"));
   const universalIdx = headers.findIndex((h) => h.includes("universal"));
-  const progIdx = headers.findIndex((h) => h.includes("programme") || h.includes("group"));
+  const progIdx = headers.findIndex(
+    (h) => h.includes("programme") || h.includes("group") || h.includes("major"),
+  );
   const sectionsIdx = headers.findIndex((h) => h === "sections" || h.includes("section"));
   const hoursIdx = headers.findIndex(
     (h) => h.includes("periods / week") || h.includes("periods/week") || h.includes("hour"),
@@ -152,6 +154,15 @@ export function parseCoursesFromSpreadsheetRows(
   const totalPeriodsIdx = headers.findIndex((h) => h.includes("total scheduled"));
   const creditIdx = headers.findIndex((h) => h.includes("credit"));
   const enrollIdx = headers.findIndex((h) => h.includes("enroll") || h.includes("student"));
+  const roomRequirementIdx = headers.findIndex(
+    (h) => h.includes("room requirement") || h.includes("classroom requirement"),
+  );
+  const groupALecturerIdx = headers.findIndex(
+    (h) => h.includes("group a lecturer") || h.includes("group a teacher"),
+  );
+  const groupBLecturerIdx = headers.findIndex(
+    (h) => h.includes("group b lecturer") || h.includes("group b teacher"),
+  );
   const scheduledIdx = headers.findIndex((h) => h === "scheduled");
   const notesIdx = headers.findIndex((h) => h.includes("note"));
 
@@ -216,10 +227,23 @@ export function parseCoursesFromSpreadsheetRows(
         ? parseInt(row[totalPeriodsIdx], 10) || 0
         : existing?.totalScheduledPeriods ?? totalHours * Math.max(sections, 1);
 
-    const level =
+    const rawLevels =
       levelIdx !== -1 && row[levelIdx]
-        ? row[levelIdx].trim()
-        : existing?.level || inferCourseLevel(code);
+        ? row[levelIdx].split(/[;,|]/)
+        : existing?.levels?.length
+          ? existing.levels
+          : [existing?.level || inferCourseLevel(code)];
+    const levels = [
+      ...new Set(
+        rawLevels
+          .map((value) => value.trim())
+          .filter(
+            (value): value is import("../App").AcademicLevel =>
+              value === "100" || value === "200" || value === "300" || value === "400",
+          ),
+      ),
+    ];
+    const level = levels[0] || existing?.level || inferCourseLevel(code);
     const rawSem = semesterIdx !== -1 ? row[semesterIdx]?.trim().toLowerCase() : "";
     const semester: 1 | 2 = rawSem.includes("2")
       ? 2
@@ -243,6 +267,27 @@ export function parseCoursesFromSpreadsheetRows(
         ? row[scheduledIdx]?.trim().toLowerCase() !== "no"
         : existing?.scheduled ?? totalHours > 0;
     const notes = notesIdx !== -1 ? row[notesIdx]?.trim() || "" : existing?.notes || "";
+    const roomRequirement =
+      roomRequirementIdx !== -1
+        ? row[roomRequirementIdx]?.trim() || undefined
+        : existing?.roomRequirement;
+    const parseLecturerList = (value: string | undefined) =>
+      value
+        ? value
+            .split(/[;,]/)
+            .map((name) => name.trim())
+            .filter(Boolean)
+        : undefined;
+    const groupLecturers = {
+      "Group A":
+        parseLecturerList(
+          groupALecturerIdx !== -1 ? row[groupALecturerIdx] : undefined,
+        ) ?? existing?.groupLecturers?.["Group A"],
+      "Group B":
+        parseLecturerList(
+          groupBLecturerIdx !== -1 ? row[groupBLecturerIdx] : undefined,
+        ) ?? existing?.groupLecturers?.["Group B"],
+    };
 
     if (rawLecturers && rawLecturers !== "Unassigned") {
       rawLecturers
@@ -264,6 +309,7 @@ export function parseCoursesFromSpreadsheetRows(
       semester,
       isCore,
       level,
+      levels: levels.length > 0 ? levels : [inferCourseLevel(code)],
       cohort,
       universal,
       programmes,
@@ -278,6 +324,8 @@ export function parseCoursesFromSpreadsheetRows(
       weeklySessionHours: parseSessionSplit(sessionSplit, totalHours),
       enrollment,
       faculty: rawLecturers || "Unassigned",
+      roomRequirement,
+      groupLecturers,
       requiresSplit: isSplit,
       groupAllocation: isSplit ? "Group A + Group B" : existing?.groupAllocation,
       examPaperStatus: existing?.examPaperStatus || "Draft",
@@ -504,6 +552,12 @@ export function parseRoomsFromSpreadsheetRows(
   const specForIdx = headers.findIndex(
     (h) => h.includes("specialized for") || h.includes("specialised for") || h.includes("purpose") || h.includes("for"),
   );
+  const assignmentCategoryIdx = headers.findIndex(
+    (h) => h.includes("assignment category") || h.includes("room category"),
+  );
+  const generalUseIdx = headers.findIndex(
+    (h) => h.includes("general use") || h.includes("general-purpose use"),
+  );
   const featuresIdx = headers.findIndex((h) => h.includes("feature") || h.includes("equip"));
   const statusIdx = headers.findIndex((h) => h.includes("status"));
 
@@ -546,6 +600,22 @@ export function parseRoomsFromSpreadsheetRows(
       specIdx !== -1 && rawSpec
         ? rawSpec === "yes" || rawSpec === "true" || rawSpec === "1"
         : Boolean(specializedFor) || type === "Lab";
+    const rawCategory =
+      assignmentCategoryIdx !== -1 ? row[assignmentCategoryIdx]?.trim().toLowerCase() : "";
+    const assignmentCategory =
+      rawCategory.includes("special")
+        ? "Specialized"
+        : rawCategory.includes("general")
+          ? "General-purpose"
+          : specialized
+            ? "Specialized"
+            : "General-purpose";
+    const rawGeneralUse =
+      generalUseIdx !== -1 ? row[generalUseIdx]?.trim().toLowerCase() : "";
+    const allowGeneralUse =
+      generalUseIdx !== -1 && rawGeneralUse
+        ? rawGeneralUse === "yes" || rawGeneralUse === "true" || rawGeneralUse === "1"
+        : existing?.allowGeneralUse ?? false;
 
     const features =
       (featuresIdx !== -1 && row[featuresIdx]?.trim()) ||
@@ -555,7 +625,7 @@ export function parseRoomsFromSpreadsheetRows(
     const rawStatus = statusIdx !== -1 ? row[statusIdx]?.trim().toLowerCase() : "";
     let status: import("../App").RoomFacility["status"] = existing?.status || "Available";
     if (rawStatus.includes("maint")) status = "Maintenance";
-    else if (rawStatus.includes("use")) status = "In use";
+    else if (rawStatus.includes("use") || rawStatus.includes("session")) status = "In use";
     else if (rawStatus.includes("avail")) status = "Available";
 
     if (existing) updatedCount++;
@@ -568,6 +638,8 @@ export function parseRoomsFromSpreadsheetRows(
       type,
       specialized,
       specializedFor,
+      assignmentCategory,
+      allowGeneralUse,
       features,
       status,
     });

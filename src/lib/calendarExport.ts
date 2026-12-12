@@ -99,7 +99,7 @@ export function buildTimetableICSContent(
       `RRULE:FREQ=WEEKLY;UNTIL=${untilStr}`,
       `SUMMARY:${escapeICS(`${ev.code} — ${ev.title}`)}`,
       `LOCATION:${escapeICS(ev.onlineMeeting ? "Online Meeting" : ev.room)}`,
-      `DESCRIPTION:${escapeICS(`Lecturer: ${ev.person} | Type: ${ev.type} | Major: ${ev.major} L${ev.level} | ${weeks} Weeks (${startStr} to ${effectiveEnd})`)}`,
+      `DESCRIPTION:${escapeICS(`Lecturer: ${ev.person} | Type: ${ev.type} | Major: ${ev.major} L${(ev.levels?.length ? ev.levels : [ev.level]).join(", ")} | ${weeks} Weeks (${startStr} to ${effectiveEnd})`)}`,
       "END:VEVENT",
     );
   });
