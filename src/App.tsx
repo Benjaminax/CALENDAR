@@ -2487,16 +2487,12 @@ function NextClassRadar({
   events,
   activeSemester,
   timingGrid,
-  semesterStartDate,
-  semesterEndDate,
   facultyName,
 }: {
   role: "Student" | "Teacher";
   events: TimetableEvent[];
   activeSemester: 1 | 2;
   timingGrid: ComputedTimingGrid;
-  semesterStartDate?: string;
-  semesterEndDate?: string;
   facultyName?: string;
 }) {
   const [now, setNow] = useState(() => new Date());
@@ -2518,8 +2514,6 @@ function NextClassRadar({
     now,
     activeSemester,
     timingGrid.startTimes,
-    semesterStartDate,
-    semesterEndDate,
   );
   const secondsRemaining = nextClass?.secondsUntil ?? 0;
   const days = Math.floor(secondsRemaining / 86400);
@@ -2538,12 +2532,10 @@ function NextClassRadar({
     ? Math.min(event.start + Math.max(1, event.span || 1) - 1, timingGrid.slots.length - 1)
     : -1;
   const endTime = finalSlot >= 0 ? (timingGrid.slots[finalSlot]?.split(" - ")[1] ?? "") : "";
-  const classDate = nextClass
+  const classWeekday = nextClass
     ? new Intl.DateTimeFormat(undefined, {
         timeZone: GHANA_TIME_ZONE,
         weekday: "long",
-        month: "short",
-        day: "numeric",
       }).format(nextClass.startsAt)
     : undefined;
   const classTime = startTime && endTime ? `${startTime} – ${endTime}` : startTime;
@@ -2567,8 +2559,8 @@ function NextClassRadar({
       <div>
         <p className="eyebrow">
           {nextClass
-            ? `${classDate?.toUpperCase()} · ${classTime} · GHANA TIME`
-            : "No class scheduled during the current semester"}
+            ? `${classWeekday?.toUpperCase()} · ${classTime} · GHANA TIME`
+            : "No classes are listed on your active timetable"}
         </p>
         <h2>{event ? `${event.code} — ${event.title}` : "Check your timetable"}</h2>
         <p className="subtitle">
@@ -2579,8 +2571,8 @@ function NextClassRadar({
       </div>
       <div className="next-class-meta">
         <div>
-          <span>DATE</span>
-          <strong>{classDate || "—"}</strong>
+          <span>DAY · GHANA TIME</span>
+          <strong>{classWeekday || "—"}</strong>
         </div>
         <div>
           <span>VENUE</span>
@@ -8097,8 +8089,6 @@ function TeacherPortal({
               events={teacherEvents}
               activeSemester={activeTeacherSemester}
               timingGrid={getActiveTimingGrid()}
-              semesterStartDate={semesterStartDate}
-              semesterEndDate={semesterEndDate}
               facultyName={lecturerDisplayName}
             />
 
@@ -9257,8 +9247,6 @@ function StudentPortal({
               events={studentEvents}
               activeSemester={selectedSemester}
               timingGrid={getActiveTimingGrid()}
-              semesterStartDate={semesterStartDate}
-              semesterEndDate={semesterEndDate}
             />
 
             {/* Timetable Quick Summary */}

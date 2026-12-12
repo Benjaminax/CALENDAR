@@ -38,19 +38,6 @@ function getGhanaDateTimeParts(date: Date) {
   };
 }
 
-function parseGhanaDate(value?: string): Date | null {
-  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
-  const [year, month, day] = value.split("-").map(Number);
-  const parsed = new Date(0);
-  parsed.setUTCHours(0, 0, 0, 0);
-  parsed.setUTCFullYear(year, month - 1, day);
-  return parsed.getUTCFullYear() === year &&
-    parsed.getUTCMonth() === month - 1 &&
-    parsed.getUTCDate() === day
-    ? parsed
-    : null;
-}
-
 function getGhanaTimeZoneOffset(date: Date): number {
   const parts = getGhanaDateTimeParts(date);
   const formattedAsUtc = Date.UTC(
@@ -86,8 +73,6 @@ export function getNextClassOccurrence<T extends ScheduledClassEvent>(
   now: Date,
   activeSemester: number,
   startTimes: readonly (readonly [number, number])[],
-  semesterStartDate?: string,
-  semesterEndDate?: string,
 ): NextClassOccurrence<T> | null {
   if (Number.isNaN(now.getTime()) || startTimes.length === 0) return null;
 
@@ -95,14 +80,7 @@ export function getNextClassOccurrence<T extends ScheduledClassEvent>(
   const today = new Date(0);
   today.setUTCHours(0, 0, 0, 0);
   today.setUTCFullYear(nowParts.year, nowParts.month - 1, nowParts.day);
-  const configuredStart = parseGhanaDate(semesterStartDate);
-  const configuredEnd = parseGhanaDate(semesterEndDate);
-  if (configuredEnd && today > configuredEnd) return null;
-
-  const firstSearchDate = configuredStart && configuredStart > today ? configuredStart : today;
-  const endExclusive = configuredEnd
-    ? new Date(configuredEnd.getTime() + 24 * 60 * 60 * 1000)
-    : null;
+  const todayMondayBased = (today.getUTCDay() + 6) % 7;
 
   let nextOccurrence: NextClassOccurrence<T> | null = null;
   for (const event of events) {
@@ -130,23 +108,20 @@ export function getNextClassOccurrence<T extends ScheduledClassEvent>(
       continue;
     }
 
-    for (let offset = 0; offset <= 7; offset += 1) {
-      const date = new Date(firstSearchDate.getTime() + offset * 24 * 60 * 60 * 1000);
-      if (endExclusive && date >= endExclusive) continue;
-      const mondayBasedDay = (date.getUTCDay() + 6) % 7;
-      if (mondayBasedDay !== event.day) continue;
+    const daysUntilClass = (event.day - todayMondayBased + 7) % 7;
+    let classDate = new Date(today.getTime() + daysUntilClass * 24 * 60 * 60 * 1000);
+    let startsAt = makeGhanaDate(classDate, hour, minute);
+    if (startsAt < now) {
+      classDate = new Date(classDate.getTime() + 7 * 24 * 60 * 60 * 1000);
+      startsAt = makeGhanaDate(classDate, hour, minute);
+    }
 
-      const startsAt = makeGhanaDate(date, hour, minute);
-      if (startsAt < now) continue;
-
-      if (!nextOccurrence || startsAt < nextOccurrence.startsAt) {
-        nextOccurrence = {
-          event,
-          startsAt,
-          secondsUntil: Math.ceil((startsAt.getTime() - now.getTime()) / 1000),
-        };
-      }
-      break;
+    if (!nextOccurrence || startsAt < nextOccurrence.startsAt) {
+      nextOccurrence = {
+        event,
+        startsAt,
+        secondsUntil: Math.ceil((startsAt.getTime() - now.getTime()) / 1000),
+      };
     }
   }
 

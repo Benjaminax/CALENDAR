@@ -162,28 +162,18 @@ test("next-class countdown rolls a completed weekly class forward by one week", 
   assert.equal(next?.secondsUntil, 6 * 24 * 60 * 60 + 22 * 60 * 60);
 });
 
-test("next-class countdown respects semester boundaries and returns no past-term class", () => {
+test("next-class countdown repeats weekly without stopping at an academic term boundary", () => {
   const timingGrid = computeTimingGrid();
   const event = createEvent({ day: 0, start: 0 });
-  const beforeTerm = getNextClassOccurrence(
-    [event],
-    new Date(Date.UTC(2026, 0, 5, 7, 0)),
-    1,
-    timingGrid.startTimes,
-    "2026-01-12",
-    "2026-04-26",
-  );
-  const afterTerm = getNextClassOccurrence(
+  const afterPreviousTerm = getNextClassOccurrence(
     [event],
     new Date(Date.UTC(2026, 3, 27, 7, 0)),
     1,
     timingGrid.startTimes,
-    "2026-01-12",
-    "2026-04-26",
   );
 
-  assert.equal(beforeTerm?.startsAt.getUTCDate(), 12);
-  assert.equal(afterTerm, null);
+  assert.equal(afterPreviousTerm?.startsAt.getUTCDate(), 27);
+  assert.equal(afterPreviousTerm?.secondsUntil, 3600);
 });
 
 test("empty schedules have no affected sessions and full health", () => {
