@@ -5,6 +5,8 @@ import {
   reassignEventsFromUnavailableRooms,
 } from "../src/lib/roomAvailability.ts";
 import { getTimetableScheduleIntegrity } from "../src/lib/timetableConflicts.ts";
+import { getNextClassOccurrence } from "../src/lib/nextClass.ts";
+import { computeTimingGrid } from "../src/lib/timingTemplate.ts";
 
 const timingGrid = {
   slots: ["08:00 - 09:00", "09:00 - 10:00"],
@@ -117,6 +119,71 @@ test("timetable health counts unique affected sessions rather than conflict pair
   assert.equal(summary.affectedSessionCount, 2);
   assert.equal(summary.conflictFreeSessionCount, 2);
   assert.equal(summary.healthPercentage, 50);
+});
+
+test("next-class countdown selects the next class using Ghana time", () => {
+  const now = new Date(Date.UTC(2026, 11, 14, 8, 30));
+  const events = [
+    createEvent({ id: "past-today", day: 0, start: 0 }),
+    createEvent({ id: "next-today", day: 0, start: 1 }),
+    createEvent({ id: "other-semester", day: 0, start: 1, semester: 2 }),
+  ];
+  const timingGrid = computeTimingGrid({
+    startTime: "08:00",
+    periodsPerDay: 2,
+    periodDurationMinutes: 60,
+    breakMinutes: 0,
+  });
+
+  const next = getNextClassOccurrence(events, now, 1, timingGrid.startTimes);
+
+  assert.equal(next?.event.id, "next-today");
+  assert.equal(next?.startsAt.getUTCHours(), 9);
+  assert.equal(next?.startsAt.getUTCMinutes(), 0);
+  assert.equal(next?.secondsUntil, 1800);
+});
+
+test("next-class countdown rolls a completed weekly class forward by one week", () => {
+  const timingGrid = computeTimingGrid({
+    startTime: "08:00",
+    periodsPerDay: 1,
+    periodDurationMinutes: 60,
+    breakMinutes: 0,
+  });
+  const next = getNextClassOccurrence(
+    [createEvent({ day: 0, start: 0 })],
+    new Date(Date.UTC(2026, 11, 14, 10, 0)),
+    1,
+    timingGrid.startTimes,
+  );
+
+  assert.equal(next?.startsAt.getUTCDate(), 21);
+  assert.equal(next?.startsAt.getUTCHours(), 8);
+  assert.equal(next?.secondsUntil, 6 * 24 * 60 * 60 + 22 * 60 * 60);
+});
+
+test("next-class countdown respects semester boundaries and returns no past-term class", () => {
+  const timingGrid = computeTimingGrid();
+  const event = createEvent({ day: 0, start: 0 });
+  const beforeTerm = getNextClassOccurrence(
+    [event],
+    new Date(Date.UTC(2026, 0, 5, 7, 0)),
+    1,
+    timingGrid.startTimes,
+    "2026-01-12",
+    "2026-04-26",
+  );
+  const afterTerm = getNextClassOccurrence(
+    [event],
+    new Date(Date.UTC(2026, 3, 27, 7, 0)),
+    1,
+    timingGrid.startTimes,
+    "2026-01-12",
+    "2026-04-26",
+  );
+
+  assert.equal(beforeTerm?.startsAt.getUTCDate(), 12);
+  assert.equal(afterTerm, null);
 });
 
 test("empty schedules have no affected sessions and full health", () => {

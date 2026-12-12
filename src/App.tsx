@@ -44,8 +44,10 @@ import {
   getActiveTimeSlots,
   sanitizeTimingConfig,
   setActiveTimingTemplate,
+  type ComputedTimingGrid,
   type TimingTemplateConfig,
 } from "./lib/timingTemplate";
+import { getNextClassOccurrence, GHANA_TIME_ZONE } from "./lib/nextClass";
 import { downloadTimetableICS, openInGoogleCalendar } from "./lib/calendarExport";
 import {
   eventsConflictForStudent,
@@ -2482,63 +2484,107 @@ function TimetablePdfButton({
 
 function NextClassRadar({
   role,
+  events,
+  activeSemester,
+  timingGrid,
+  semesterStartDate,
+  semesterEndDate,
   facultyName,
-  eventTitle,
-  eventCode,
-  eventRoom,
 }: {
   role: "Student" | "Teacher";
+  events: TimetableEvent[];
+  activeSemester: 1 | 2;
+  timingGrid: ComputedTimingGrid;
+  semesterStartDate?: string;
+  semesterEndDate?: string;
   facultyName?: string;
-  eventTitle?: string;
-  eventCode?: string;
-  eventRoom?: string;
 }) {
-  const [secondsRemaining, setSecondsRemaining] = useState(2480); // ~41 mins
+  const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      setSecondsRemaining((s) => (s > 0 ? s - 1 : 3600));
-    }, 1000);
-    return () => clearInterval(timer);
+    const updateNow = () => setNow(new Date());
+    const timer = window.setInterval(updateNow, 1000);
+    window.addEventListener("focus", updateNow);
+    document.addEventListener("visibilitychange", updateNow);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", updateNow);
+      document.removeEventListener("visibilitychange", updateNow);
+    };
   }, []);
 
-  const mins = Math.floor(secondsRemaining / 60);
+  const nextClass = getNextClassOccurrence(
+    events,
+    now,
+    activeSemester,
+    timingGrid.startTimes,
+    semesterStartDate,
+    semesterEndDate,
+  );
+  const secondsRemaining = nextClass?.secondsUntil ?? 0;
+  const days = Math.floor(secondsRemaining / 86400);
+  const hours = Math.floor((secondsRemaining % 86400) / 3600);
+  const mins = Math.floor((secondsRemaining % 3600) / 60);
   const secs = secondsRemaining % 60;
-  const timeFormatted = `${mins}m ${secs < 10 ? "0" : ""}${secs}s`;
+  const timeFormatted =
+    days > 0
+      ? `${days}d ${hours}h ${mins}m`
+      : hours > 0
+        ? `${hours}h ${mins}m ${secs}s`
+        : `${mins}m ${secs < 10 ? "0" : ""}${secs}s`;
+  const event = nextClass?.event;
+  const startTime = event ? (timingGrid.slots[event.start]?.split(" - ")[0] ?? "") : "";
+  const finalSlot = event
+    ? Math.min(event.start + Math.max(1, event.span || 1) - 1, timingGrid.slots.length - 1)
+    : -1;
+  const endTime = finalSlot >= 0 ? (timingGrid.slots[finalSlot]?.split(" - ")[1] ?? "") : "";
+  const classDate = nextClass
+    ? new Intl.DateTimeFormat(undefined, {
+        timeZone: GHANA_TIME_ZONE,
+        weekday: "long",
+        month: "short",
+        day: "numeric",
+      }).format(nextClass.startsAt)
+    : undefined;
+  const classTime = startTime && endTime ? `${startTime} – ${endTime}` : startTime;
+  const venue = event
+    ? event.onlineMeeting
+      ? "Online Meeting"
+      : event.room || "Room to be confirmed"
+    : "";
+  const instructor = event
+    ? role === "Teacher"
+      ? facultyName || event.person
+      : event.person
+    : "";
 
   return (
     <aside className="next-class-card" aria-label="Next class countdown">
       <div className="next-class-indicator">
-        <span className="live-dot" />
-        <span>NEXT CLASS IN {timeFormatted}</span>
+        {nextClass && <span className="live-dot" />}
+        <span>{nextClass ? `NEXT CLASS IN ${timeFormatted}` : "NO UPCOMING CLASSES"}</span>
       </div>
       <div>
         <p className="eyebrow">
-          {role === "Student" ? "TODAY · 08:00 – 11:20" : "NEXT TEACHING SESSION"}
+          {nextClass
+            ? `${classDate?.toUpperCase()} · ${classTime} · GHANA TIME`
+            : "No class scheduled during the current semester"}
         </p>
-        <h2>
-          {role === "Teacher"
-            ? eventCode && eventTitle
-              ? `${eventCode} — ${eventTitle}`
-              : "No upcoming class assigned"
-            : "CS4134 — Human-Computer Interaction"}
-        </h2>
+        <h2>{event ? `${event.code} — ${event.title}` : "Check your timetable"}</h2>
         <p className="subtitle">
-          {role === "Student"
-            ? "Practical Session · Computer Lab 1 · Kwesi Crankson"
-            : `Teaching Session · ${eventRoom || "Room to be confirmed"} · ${facultyName || "Lecturer"}`}
+          {event
+            ? [event.type, venue, instructor].filter(Boolean).join(" · ")
+            : "Your next scheduled class will appear here."}
         </p>
       </div>
       <div className="next-class-meta">
         <div>
-          <span>VENUE</span>
-          <strong>
-            {role === "Teacher" ? eventRoom || "Room to be confirmed" : "Computer Lab 1"}
-          </strong>
+          <span>DATE</span>
+          <strong>{classDate || "—"}</strong>
         </div>
         <div>
-          <span>ATTENDANCE</span>
-          <strong>96% Expected</strong>
+          <span>VENUE</span>
+          <strong>{venue || "—"}</strong>
         </div>
       </div>
     </aside>
@@ -8048,10 +8094,12 @@ function TeacherPortal({
 
             <NextClassRadar
               role="Teacher"
+              events={teacherEvents}
+              activeSemester={activeTeacherSemester}
+              timingGrid={getActiveTimingGrid()}
+              semesterStartDate={semesterStartDate}
+              semesterEndDate={semesterEndDate}
               facultyName={lecturerDisplayName}
-              eventCode={teacherEvents[0]?.code}
-              eventTitle={teacherEvents[0]?.title}
-              eventRoom={teacherEvents[0]?.room}
             />
 
             <div className="section-title spaced">
@@ -9204,7 +9252,14 @@ function StudentPortal({
               </button>
             </section>
 
-            <NextClassRadar role="Student" />
+            <NextClassRadar
+              role="Student"
+              events={studentEvents}
+              activeSemester={selectedSemester}
+              timingGrid={getActiveTimingGrid()}
+              semesterStartDate={semesterStartDate}
+              semesterEndDate={semesterEndDate}
+            />
 
             {/* Timetable Quick Summary */}
             <div className="metrics" style={{ marginTop: "24px" }}>
@@ -9219,11 +9274,6 @@ function StudentPortal({
                 <span>Scheduled Sessions</span>
                 <strong>{studentEvents.length}</strong>
                 <small>Weekly classes on your timetable</small>
-              </article>
-              <article>
-                <span>Grouping Rule</span>
-                <strong>By Major</strong>
-                <small>Universal courses keep your major together</small>
               </article>
             </div>
           </>
