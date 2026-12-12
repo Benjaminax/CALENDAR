@@ -1,6 +1,6 @@
 import React, { useCallback, useState, useMemo, useRef, useEffect, FormEvent } from "react";
 import { createPortal } from "react-dom";
-import { toPng } from "html-to-image";
+import { toCanvas } from "html-to-image";
 import readXlsxFile from "read-excel-file/browser";
 import demoTimetableData from "./data/demo-timetable.json";
 import CourseSpreadsheetManager from "./components/CourseSpreadsheetManager";
@@ -1768,8 +1768,11 @@ function WeeklyTimetableGrid({
     return `${start}${end ? ` – ${end}` : ""}`;
   };
 
-  const [mobileView, setMobileView] = useState<"day" | "compact-week" | "agenda">("compact-week");
-  const [selectedDayIndex, setSelectedDayIndex] = useState<number>(0);
+  const [mobileView, setMobileView] = useState<"day" | "compact-week" | "agenda">("day");
+  const [selectedDayIndex, setSelectedDayIndex] = useState<number>(() => {
+    const todayIndex = new Date().getDay() - 1;
+    return todayIndex >= 0 && todayIndex < numDays ? todayIndex : 0;
+  });
 
   const eventLayouts = new Map<string, { lane: number; laneCount: number }>();
   const dayLaneCounts = Array.from({ length: numDays }, () => 1);
@@ -2177,15 +2180,16 @@ function applyDesktopTimetableExportStyles(element: HTMLElement) {
   toolbarActions?.style.setProperty("display", "flex", "important");
 }
 
-function dataUrlToBlob(dataUrl: string): Blob {
-  const parts = dataUrl.split(",");
-  const mime = parts[0].match(/:(.*?);/)?.[1] || "image/png";
-  const binary = atob(parts[1]);
-  const array = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    array[i] = binary.charCodeAt(i);
-  }
-  return new Blob([array], { type: mime });
+function canvasToBlob(canvas: HTMLCanvasElement, mimeType: string): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) {
+        resolve(blob);
+      } else {
+        reject(new Error("The timetable image could not be encoded."));
+      }
+    }, mimeType);
+  });
 }
 
 async function downloadOrShareFile(blob: Blob, filename: string, mimeType: string) {
@@ -2238,7 +2242,7 @@ async function downloadOrShareFile(blob: Blob, filename: string, mimeType: strin
   }, 5000);
 }
 
-async function createTimetablePng(element: HTMLElement): Promise<string> {
+async function createTimetableCanvas(element: HTMLElement): Promise<HTMLCanvasElement> {
   const isSaturday =
     element.querySelector(".has-saturday") !== null ||
     element.querySelector(".timetable-grid.has-saturday") !== null;
@@ -2346,10 +2350,10 @@ async function createTimetablePng(element: HTMLElement): Promise<string> {
       680,
     );
 
-    return await toPng(clone, {
+    return await toCanvas(clone, {
       backgroundColor: "#ffffff",
-      cacheBust: true,
-      pixelRatio: 2, // 2x ensures sharp, publication-grade text
+      cacheBust: false,
+      pixelRatio: 1.5,
       width,
       height,
       style: {
@@ -2368,29 +2372,27 @@ async function createTimetablePng(element: HTMLElement): Promise<string> {
 }
 
 async function downloadTimetablePng(element: HTMLElement, filename: string) {
-  const dataUrl = await createTimetablePng(element);
-  const blob = dataUrlToBlob(dataUrl);
+  const canvas = await createTimetableCanvas(element);
+  const blob = await canvasToBlob(canvas, "image/png");
   await downloadOrShareFile(blob, filename, "image/png");
 }
 
 async function downloadTimetablePdf(element: HTMLElement, filename: string) {
-  const dataUrl = await createTimetablePng(element);
-  const image = new Image();
-  image.src = dataUrl;
-  await image.decode();
-
-  const { jsPDF } = await import("jspdf");
+  const [{ jsPDF }, canvas] = await Promise.all([
+    import("jspdf"),
+    createTimetableCanvas(element),
+  ]);
   const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4", compress: true });
   const pageWidth = pdf.internal.pageSize.getWidth();
   const pageHeight = pdf.internal.pageSize.getHeight();
   const margin = 8;
   const availWidth = pageWidth - margin * 2;
   const availHeight = pageHeight - margin * 2;
-  const scale = Math.min(availWidth / image.naturalWidth, availHeight / image.naturalHeight);
-  const width = image.naturalWidth * scale;
-  const height = image.naturalHeight * scale;
+  const scale = Math.min(availWidth / canvas.width, availHeight / canvas.height);
+  const width = canvas.width * scale;
+  const height = canvas.height * scale;
 
-  pdf.addImage(dataUrl, "PNG", (pageWidth - width) / 2, (pageHeight - height) / 2, width, height);
+  pdf.addImage(canvas, "PNG", (pageWidth - width) / 2, (pageHeight - height) / 2, width, height);
   const pdfBlob = pdf.output("blob");
   await downloadOrShareFile(pdfBlob, filename, "application/pdf");
 }
