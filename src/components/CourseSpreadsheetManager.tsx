@@ -563,6 +563,7 @@ export default function CourseSpreadsheetManager({
     title: "",
     semester: 1,
     isCore: true,
+    electiveTrack: "",
     level: "100",
     levels: ["100"],
     cohort: "",
@@ -831,6 +832,10 @@ export default function CourseSpreadsheetManager({
       onNotify(`Course code "${code}" already exists in the catalog.`, "error");
       return;
     }
+    if (newRowDraft.isCore === false && !newRowDraft.electiveTrack?.trim()) {
+      onNotify("Select an elective track for this course.", "error");
+      return;
+    }
 
     const lectureHours = Number(newRowDraft.lectureHours ?? 3);
     const labHours = Number(newRowDraft.labHours ?? 0);
@@ -850,6 +855,15 @@ export default function CourseSpreadsheetManager({
       title: newRowDraft.title.trim(),
       semester: newRowDraft.semester === 2 ? 2 : 1,
       isCore: newRowDraft.isCore ?? true,
+      ...(newRowDraft.isCore === false
+        ? {
+            electiveTrack: newRowDraft.electiveTrack?.trim(),
+            electiveMajor: electiveTracks.find(
+              (track) => track.name === newRowDraft.electiveTrack?.trim(),
+            )?.major,
+            electiveSemester: newRowDraft.semester === 2 ? 2 : 1,
+          }
+        : {}),
       level: levels[0] || inferCourseLevel(code),
       levels: levels.length > 0 ? levels : [inferCourseLevel(code)],
       cohort: newRowDraft.cohort?.trim() || "",
@@ -882,6 +896,7 @@ export default function CourseSpreadsheetManager({
       title: "",
       semester: 1,
       isCore: true,
+      electiveTrack: "",
       level: "100",
       levels: ["100"],
       cohort: "",
@@ -1439,6 +1454,34 @@ export default function CourseSpreadsheetManager({
                     <option value="Elective">Elective</option>
                   </select>
                 </div>
+                {newRowDraft.isCore === false && (
+                  <div>
+                    <label>Elective Track *</label>
+                    <select
+                      value={newRowDraft.electiveTrack ?? ""}
+                      onChange={(e) =>
+                        setNewRowDraft((p) => ({ ...p, electiveTrack: e.target.value }))
+                      }
+                      required
+                    >
+                      <option value="">Select a track</option>
+                      {electiveTracks
+                        .filter(
+                          (track) =>
+                            Boolean(newRowDraft.universal) ||
+                            getCourseMajorCodes(
+                              newRowDraft.programmes,
+                              Boolean(newRowDraft.universal),
+                            ).includes(track.major),
+                        )
+                        .map((track) => (
+                          <option key={`${track.major}-${track.name}`} value={track.name}>
+                            {track.name} ({track.major})
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                )}
                 <div className="course-audience-field">
                   <label>Levels taught together</label>
                   <CourseLevelSelector
@@ -1460,45 +1503,6 @@ export default function CourseSpreadsheetManager({
                       })
                     }
                   />
-                </div>
-                <div>
-                  <label>Cohort (L100 only)</label>
-                  <select
-                    value={newRowDraft.cohort || ""}
-                    onChange={(e) => setNewRowDraft((p) => ({ ...p, cohort: e.target.value }))}
-                  >
-                    <option value="">None</option>
-                    <option value="C1">C1</option>
-                    <option value="C2">C2</option>
-                  </select>
-                </div>
-                <div>
-                  <label>Academic Faculty</label>
-                  <select
-                    value={newRowDraft.academicFaculty || ACADEMIC_FACULTY_OPTIONS[2]}
-                    onChange={(e) =>
-                      setNewRowDraft((p) => ({ ...p, academicFaculty: e.target.value }))
-                    }
-                  >
-                    {ACADEMIC_FACULTY_OPTIONS.map((fac) => (
-                      <option key={fac} value={fac}>
-                        {fac}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label>Department</label>
-                  <select
-                    value={newRowDraft.department || departmentOptions[0]}
-                    onChange={(e) => setNewRowDraft((p) => ({ ...p, department: e.target.value }))}
-                  >
-                    {departmentOptions.map((dept) => (
-                      <option key={dept} value={dept}>
-                        {dept}
-                      </option>
-                    ))}
-                  </select>
                 </div>
                 <div className="course-audience-field">
                   <label>Lecturers</label>
@@ -1880,66 +1884,17 @@ export default function CourseSpreadsheetManager({
                           </div>
                         </section>
 
-                        <section className="course-list-edit__section">
-                          <div className="course-list-edit__heading">
-                            <strong>Classroom and administration</strong>
-                            <span>Specify any physical requirement and the owning department.</span>
-                          </div>
-                          <div className="course-list-edit__grid">
-                            <label>
-                              <span>Classroom requirement</span>
-                              <input
-                                type="text"
-                                value={c.roomRequirement ?? ""}
-                                placeholder="For example: Computing, Robotics, or leave blank"
-                                onChange={(e) =>
-                                  handleCellChange(c.code, "roomRequirement", e.target.value)
-                                }
-                              />
-                            </label>
-                            <label>
-                              <span>Department</span>
-                              <select
-                                value={c.department}
-                                onChange={(e) =>
-                                  handleCellChange(c.code, "department", e.target.value)
-                                }
-                              >
-                                {departmentOptions.map((dept) => (
-                                  <option key={dept} value={dept}>
-                                    {dept}
-                                  </option>
-                                ))}
-                                {!departmentOptions.includes(c.department) && (
-                                  <option value={c.department}>{c.department}</option>
-                                )}
-                              </select>
-                            </label>
-                            <label>
-                              <span>Faculty</span>
-                              <select
-                                value={c.academicFaculty || ""}
-                                onChange={(e) =>
-                                  handleCellChange(c.code, "academicFaculty", e.target.value)
-                                }
-                              >
-                                <option value="">—</option>
-                                {ACADEMIC_FACULTY_OPTIONS.map((fac) => (
-                                  <option key={fac} value={fac}>
-                                    {fac}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
-                          </div>
-                        </section>
-
-                        <div className="course-list-edit__summary">
-                          <strong>Calculated automatically</strong>
-                          <span>{splitStr} session split</span>
-                          <span>Enrollment from current-term populations</span>
-                          <span>Group A/B only when classroom capacity requires it</span>
-                        </div>
+                        <label>
+                          <span>Classroom requirement</span>
+                          <input
+                            type="text"
+                            value={c.roomRequirement ?? ""}
+                            placeholder="For example: Computing, Robotics, or leave blank"
+                            onChange={(e) =>
+                              handleCellChange(c.code, "roomRequirement", e.target.value)
+                            }
+                          />
+                        </label>
                       </div>
                     )}
                   </article>
