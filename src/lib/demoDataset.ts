@@ -8,6 +8,7 @@ import type {
 } from "../App";
 import academicCatalogue from "../data/academic-catalogue.json";
 import { ACADEMIC_PROGRAMMES } from "./academicProgrammes";
+import { getCourseLevels } from "./courseProgrammes";
 import { findClassroomTimeConflict } from "./timetableConflicts";
 
 export interface DemoStudentRecord {
@@ -110,7 +111,7 @@ const academicCityFacultyNames = [
   "Grace Ofeibea Ofori-Agyei",
   "Rita Oku",
   "Nana Kojo Dadzie",
-  "Dr Felix Kwame Nyarko",
+  "Faculty Member 003",
   "Christian Priestly Kofi Dagadu",
   "Eulalia Kangwongnuah",
 ];
@@ -183,7 +184,7 @@ function getCatalogueCourses(
 ) {
   const eligible = (course: CatalogueCourse) =>
     course.programmeId === programme.catalogueId &&
-    course.level === level &&
+    getCourseLevels(course).includes(level) &&
     course.semester === semester &&
     typeof course.credits === "number" &&
     course.credits > 0 &&
@@ -309,29 +310,41 @@ function createDemoDataset(
 
   const reserveEvent = (event: TimetableEvent, isGenerated: boolean) => {
     for (const slotKey of getTeachingSlotKeys(event)) {
-      occupiedTeachers.add(`${event.person}:${slotKey}`);
+      const lecturers = event.person.split(/[;,]/).map((name) => name.trim()).filter(Boolean);
+      for (const lecturer of lecturers) {
+        occupiedTeachers.add(`${lecturer}:${slotKey}`);
+      }
       occupiedRooms.add(`${event.room}:${slotKey}`);
       const cohortSlots = isGenerated ? occupiedCohorts : baseCohorts;
-      if (event.major === "ALL") {
-        for (const programme of PROGRAMME_CODES) {
-          cohortSlots.add(`${programme}:${event.level}:${slotKey}`);
+      const levels = event.levels?.length ? event.levels : [event.level];
+      for (const level of levels) {
+        if (event.major === "ALL") {
+          for (const programme of PROGRAMME_CODES) {
+            cohortSlots.add(`${programme}:${level}:${slotKey}`);
+          }
+        } else {
+          cohortSlots.add(`${event.major}:${level}:${slotKey}`);
         }
-      } else {
-        cohortSlots.add(`${event.major}:${event.level}:${slotKey}`);
       }
     }
   };
 
   const releaseGeneratedEvent = (event: TimetableEvent) => {
     for (const slotKey of getTeachingSlotKeys(event)) {
-      occupiedTeachers.delete(`${event.person}:${slotKey}`);
+      const lecturers = event.person.split(/[;,]/).map((name) => name.trim()).filter(Boolean);
+      for (const lecturer of lecturers) {
+        occupiedTeachers.delete(`${lecturer}:${slotKey}`);
+      }
       occupiedRooms.delete(`${event.room}:${slotKey}`);
-      if (event.major === "ALL") {
-        for (const programme of PROGRAMME_CODES) {
-          occupiedCohorts.delete(`${programme}:${event.level}:${slotKey}`);
+      const levels = event.levels?.length ? event.levels : [event.level];
+      for (const level of levels) {
+        if (event.major === "ALL") {
+          for (const programme of PROGRAMME_CODES) {
+            occupiedCohorts.delete(`${programme}:${level}:${slotKey}`);
+          }
+        } else {
+          occupiedCohorts.delete(`${event.major}:${level}:${slotKey}`);
         }
-      } else {
-        occupiedCohorts.delete(`${event.major}:${event.level}:${slotKey}`);
       }
     }
   };
@@ -385,7 +398,7 @@ function createDemoDataset(
       if (!course) {
         const existingBaseCourse = courses.find(
           (candidate) =>
-            !candidate.programme &&
+            !candidate.programmes &&
             normalizeCourseIdentifier(candidate.code) ===
               normalizeCourseIdentifier(catalogueCourse.code) &&
             normalizeCourseIdentifier(candidate.title) ===
@@ -419,7 +432,7 @@ function createDemoDataset(
           examPaperStatus: "Submitted",
         };
         courseRecord.weeklySessionHours = meetingSpans;
-        courseRecord.programme = programme.code;
+        courseRecord.programmes = programme.code;
         courseRecord.level = level;
         courseRecord.enrollment = Math.max(courseRecord.enrollment, cohortStudents.length);
         if (existingBaseCourse && !existingTeacher) {

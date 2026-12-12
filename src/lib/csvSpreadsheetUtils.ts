@@ -143,7 +143,9 @@ export function parseCoursesFromSpreadsheetRows(
   );
   const cohortIdx = headers.findIndex((h) => h.includes("cohort"));
   const universalIdx = headers.findIndex((h) => h.includes("universal"));
-  const progIdx = headers.findIndex((h) => h.includes("programme") || h.includes("group"));
+  const progIdx = headers.findIndex(
+    (h) => h.includes("programme") || h.includes("group") || h.includes("major"),
+  );
   const sectionsIdx = headers.findIndex((h) => h === "sections" || h.includes("section"));
   const hoursIdx = headers.findIndex(
     (h) => h.includes("periods / week") || h.includes("periods/week") || h.includes("hour"),
@@ -216,10 +218,23 @@ export function parseCoursesFromSpreadsheetRows(
         ? parseInt(row[totalPeriodsIdx], 10) || 0
         : existing?.totalScheduledPeriods ?? totalHours * Math.max(sections, 1);
 
-    const level =
+    const rawLevels =
       levelIdx !== -1 && row[levelIdx]
-        ? row[levelIdx].trim()
-        : existing?.level || inferCourseLevel(code);
+        ? row[levelIdx].split(/[;,|]/)
+        : existing?.levels?.length
+          ? existing.levels
+          : [existing?.level || inferCourseLevel(code)];
+    const levels = [
+      ...new Set(
+        rawLevels
+          .map((value) => value.trim())
+          .filter(
+            (value): value is import("../App").AcademicLevel =>
+              value === "100" || value === "200" || value === "300" || value === "400",
+          ),
+      ),
+    ];
+    const level = levels[0] || existing?.level || inferCourseLevel(code);
     const rawSem = semesterIdx !== -1 ? row[semesterIdx]?.trim().toLowerCase() : "";
     const semester: 1 | 2 = rawSem.includes("2")
       ? 2
@@ -264,6 +279,7 @@ export function parseCoursesFromSpreadsheetRows(
       semester,
       isCore,
       level,
+      levels: levels.length > 0 ? levels : [inferCourseLevel(code)],
       cohort,
       universal,
       programmes,

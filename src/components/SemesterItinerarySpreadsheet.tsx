@@ -1,7 +1,6 @@
 import React, { useState, useRef } from "react";
-import readXlsxFile from "read-excel-file/browser";
 import type { UpcomingEventItem } from "../App";
-import { parseCSV, downloadCSV } from "../lib/csvSpreadsheetUtils";
+import { downloadCSV, readSpreadsheetFile } from "../lib/csvSpreadsheetUtils";
 
 interface SemesterItinerarySpreadsheetProps {
   upcomingEvents: UpcomingEventItem[];
@@ -228,15 +227,7 @@ export default function SemesterItinerarySpreadsheet({
 
     setIsImporting(true);
     try {
-      let rows: string[][] = [];
-
-      if (file.name.endsWith(".xlsx") || file.name.endsWith(".xls")) {
-        const rawRows = await readXlsxFile(file);
-        rows = rawRows.map((r) => r.map((cell) => (cell !== null && cell !== undefined ? String(cell).trim() : "")));
-      } else {
-        const text = await file.text();
-        rows = parseCSV(text);
-      }
+      const rows = await readSpreadsheetFile(file);
 
       if (rows.length < 2) {
         throw new Error("Spreadsheet must contain a header row and data rows.");

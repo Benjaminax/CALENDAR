@@ -1,16 +1,18 @@
-import React, { useState, useMemo, useRef } from "react";
-import type { RoomFacility, TimetableEvent } from "../App";
+import React, { useState, useMemo, useRef, useEffect } from "react";
+import type { RoomFacility, TimetableEvent, TimetableEventsSetter } from "../App";
 import {
   readSpreadsheetFile,
   downloadCSV,
   parseRoomsFromSpreadsheetRows,
 } from "../lib/csvSpreadsheetUtils";
+import { getActiveTimingGrid } from "../lib/timingTemplate";
 
 interface RoomFacilityManagerProps {
   rooms: RoomFacility[];
   setRooms: React.Dispatch<React.SetStateAction<RoomFacility[]>>;
   events: TimetableEvent[];
-  setEvents: React.Dispatch<React.SetStateAction<TimetableEvent[]>>;
+  setEvents: TimetableEventsSetter;
+  currentSemester?: "Semester 1" | "Semester 2";
   onNotify: (message: string, type: "success" | "error" | "info") => void;
   onUndo?: () => void;
   onRedo?: () => void;
@@ -20,18 +22,73 @@ interface RoomFacilityManagerProps {
 
 const ROOM_TYPES: RoomFacility["type"][] = ["Lecture", "Lab", "Auditorium", "Hall"];
 const ROOM_STATUSES: RoomFacility["status"][] = ["Available", "In use", "Maintenance"];
+const DAY_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export default function RoomFacilityManager({
   rooms,
   setRooms,
   events,
   setEvents,
+  currentSemester = "Semester 1",
   onNotify,
   onUndo,
   onRedo,
   canUndo = false,
   canRedo = false,
 }: RoomFacilityManagerProps) {
+  const [nowTick, setNowTick] = useState(() => new Date());
+  useEffect(() => {
+    const id = setInterval(() => setNowTick(new Date()), 60_000);
+    return () => clearInterval(id);
+  }, []);
+
+  const activeSemesterNum: 1 | 2 = currentSemester === "Semester 2" ? 2 : 1;
+  const timingGrid = getActiveTimingGrid();
+  const todayDayIdx = (nowTick.getDay() + 6) % 7; // 0=Mon .. 5=Sat, 6=Sun
+  const nowMinutes = nowTick.getHours() * 60 + nowTick.getMinutes();
+
+  const isEventInProgress = (ev: TimetableEvent) => {
+    if (ev.day !== todayDayIdx) return false;
+    const start = timingGrid.startTimes[ev.start];
+    const endIdx = Math.min(timingGrid.endTimes.length - 1, ev.start + (ev.span || 1) - 1);
+    const end = timingGrid.endTimes[endIdx];
+    if (!start || !end) return false;
+    const startMinutes = start[0] * 60 + start[1];
+    const endMinutes = end[0] * 60 + end[1];
+    return nowMinutes >= startMinutes && nowMinutes < endMinutes;
+  };
+
+  const roomStatuses = useMemo(
+    () =>
+      new Map(
+        rooms.map((room) => {
+          if (room.status === "Maintenance") return [room.code, room.status] as const;
+          const isInUse = events.some(
+            (ev) =>
+              !ev.onlineMeeting &&
+              ev.room === room.code &&
+              ev.semester === activeSemesterNum &&
+              isEventInProgress(ev),
+          );
+          return [room.code, isInUse ? "In use" : "Available"] as const;
+        }),
+      ),
+    [rooms, events, activeSemesterNum, todayDayIdx, nowMinutes, timingGrid],
+  );
+
+  const formatEventRange = (ev: TimetableEvent) => {
+    const startArr = timingGrid.startTimes[ev.start];
+    const endIdx = Math.min(timingGrid.endTimes.length - 1, ev.start + (ev.span || 1) - 1);
+    const endArr = timingGrid.endTimes[endIdx];
+    if (!startArr || !endArr) return "";
+    const p2 = (n: number) => String(n).padStart(2, "0");
+    return `${p2(startArr[0])}:${p2(startArr[1])}–${p2(endArr[0])}:${p2(endArr[1])}`;
+  };
+
+  const getEventMajorsLabel = (ev: TimetableEvent) => {
+    const list = ev.majors && ev.majors.length > 0 ? ev.majors : [ev.major];
+    return list.join(", ");
+  };
   const [searchQuery, setSearchQuery] = useState("");
   const [filterType, setFilterType] = useState<string>("All");
   const [filterStatus, setFilterStatus] = useState<string>("All");
@@ -62,10 +119,10 @@ export default function RoomFacilityManager({
         r.features.toLowerCase().includes(q) ||
         (r.specializedFor || "").toLowerCase().includes(q);
       const matchesType = filterType === "All" || r.type === filterType;
-      const matchesStatus = filterStatus === "All" || r.status === filterStatus;
+      const matchesStatus = filterStatus === "All" || roomStatuses.get(r.code) === filterStatus;
       return matchesSearch && matchesType && matchesStatus;
     });
-  }, [rooms, searchQuery, filterType, filterStatus]);
+  }, [rooms, roomStatuses, searchQuery, filterType, filterStatus]);
 
   const handleImportRooms = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -74,9 +131,29 @@ export default function RoomFacilityManager({
     try {
       const rows = await readSpreadsheetFile(file);
       const res = parseRoomsFromSpreadsheetRows(rows, rooms);
+      const maintenanceRoomCodes = new Set(
+        res.mergedRooms.filter((room) => room.status === "Maintenance").map((room) => room.code),
+      );
+      const assignedEvents = events.filter(
+        (ev) => !ev.onlineMeeting && maintenanceRoomCodes.has(ev.room),
+      );
+      if (assignedEvents.length > 0) {
+        const eventsUpdated = setEvents((prev) =>
+          prev.map((ev) =>
+            !ev.onlineMeeting && maintenanceRoomCodes.has(ev.room) ? { ...ev, room: "" } : ev,
+          ),
+        );
+        if (!eventsUpdated) {
+          throw new Error("Could not clear timetable room assignments for maintenance rooms.");
+        }
+      }
       setRooms(res.mergedRooms);
+      const assignmentNotice =
+        assignedEvents.length > 0
+          ? ` Cleared ${assignedEvents.length} timetable room assignment(s) for maintenance rooms.`
+          : "";
       onNotify(
-        `Processed ${file.name}: ${res.addedCount} rooms added, ${res.updatedCount} updated (${res.mergedRooms.length} total).`,
+        `Processed ${file.name}: ${res.addedCount} rooms added, ${res.updatedCount} updated (${res.mergedRooms.length} total).${assignmentNotice}`,
         "success",
       );
     } catch (err) {
@@ -111,7 +188,7 @@ export default function RoomFacilityManager({
         r.specialized || r.type === "Lab" ? "Yes" : "No",
         r.specializedFor || "",
         r.features,
-        r.status,
+        roomStatuses.get(r.code) ?? "Available",
       ]),
     );
   };
@@ -224,17 +301,37 @@ export default function RoomFacilityManager({
       features: editDraft.features.trim() || "Standard classroom setup",
     };
 
-    setRooms((prev) => prev.map((r) => (r.code === editingRoomCode ? updatedRoom : r)));
-
-    if (newCode !== editingRoomCode) {
-      setEvents((prev) =>
-        prev.map((ev) => (ev.room === editingRoomCode ? { ...ev, room: newCode } : ev)),
+    const shouldClearRoomAssignments = updatedRoom.status === "Maintenance";
+    const assignmentsToClear = events.filter(
+      (ev) => !ev.onlineMeeting && ev.room === editingRoomCode,
+    ).length;
+    const needsEventUpdate =
+      newCode !== editingRoomCode || (shouldClearRoomAssignments && assignmentsToClear > 0);
+    if (needsEventUpdate) {
+      const eventsUpdated = setEvents((prev) =>
+        prev.map((ev) => {
+          if (ev.room !== editingRoomCode) return ev;
+          if (shouldClearRoomAssignments && !ev.onlineMeeting) return { ...ev, room: "" };
+          return newCode !== editingRoomCode ? { ...ev, room: newCode } : ev;
+        }),
       );
+      if (!eventsUpdated) {
+        onNotify("Could not update the timetable room assignments. The room was not changed.", "error");
+        return;
+      }
     }
 
+    setRooms((prev) => prev.map((r) => (r.code === editingRoomCode ? updatedRoom : r)));
     setEditingRoomCode(null);
     setEditDraft(null);
-    onNotify(`Updated "${updatedRoom.code}" (${updatedRoom.capacity} seats).`, "success");
+    const assignmentNotice =
+      shouldClearRoomAssignments && assignmentsToClear > 0
+        ? ` Cleared ${assignmentsToClear} timetable room assignment(s) for maintenance.`
+        : "";
+    onNotify(
+      `Updated "${updatedRoom.code}" (${updatedRoom.capacity} seats).${assignmentNotice}`,
+      "success",
+    );
   };
 
   const handleDeleteRoom = (roomCode: string) => {
@@ -292,30 +389,6 @@ export default function RoomFacilityManager({
         </div>
 
         <div className="spreadsheet-actions">
-          {onUndo && onRedo && (
-            <>
-              <button
-                type="button"
-                className="spreadsheet-btn"
-                onClick={onUndo}
-                disabled={!canUndo}
-                title="Undo last room change (Ctrl+Z)"
-                style={{ opacity: canUndo ? 1 : 0.45 }}
-              >
-                ↶ Undo
-              </button>
-              <button
-                type="button"
-                className="spreadsheet-btn"
-                onClick={onRedo}
-                disabled={!canRedo}
-                title="Redo last undone room change (Ctrl+Y)"
-                style={{ opacity: canRedo ? 1 : 0.45 }}
-              >
-                ↷ Redo
-              </button>
-            </>
-          )}
           <input
             type="file"
             ref={fileInputRef}
@@ -444,21 +517,18 @@ export default function RoomFacilityManager({
               </div>
             )}
             <div>
-              <label>Status</label>
+              <label>Room Condition</label>
               <select
-                value={newRoomDraft.status}
+                value={newRoomDraft.status === "Maintenance" ? "Maintenance" : "Operational"}
                 onChange={(e) =>
                   setNewRoomDraft((p) => ({
                     ...p,
-                    status: e.target.value as RoomFacility["status"],
+                    status: e.target.value === "Maintenance" ? "Maintenance" : "Available",
                   }))
                 }
               >
-                {ROOM_STATUSES.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
+                <option value="Operational">Operational</option>
+                <option value="Maintenance">Maintenance</option>
               </select>
             </div>
             <div>
@@ -491,6 +561,23 @@ export default function RoomFacilityManager({
         {filteredRooms.map((room) => {
           const isEditing = editingRoomCode === room.code && editDraft;
           const isSpecialized = room.specialized ?? (room.type === "Lab" || Boolean(room.specializedFor));
+          const roomEvents = events
+            .filter(
+              (ev) =>
+                !ev.onlineMeeting &&
+                ev.room === room.code &&
+                ev.semester === activeSemesterNum,
+            )
+            .sort((a, b) => a.day - b.day || a.start - b.start);
+
+          const liveEvent = roomEvents.find(isEventInProgress);
+          const roomStatus = isEditing
+            ? isEditing.status === "Maintenance"
+              ? "Maintenance"
+              : liveEvent
+                ? "In use"
+                : "Available"
+            : roomStatuses.get(room.code) ?? "Available";
           return (
             <article key={room.code}>
               {isEditing ? (
@@ -590,25 +677,31 @@ export default function RoomFacilityManager({
                       </select>
                     </label>
                     <label style={{ display: "grid", gap: "3px", fontSize: "11px", fontWeight: 600 }}>
-                      Status
+                      Room Condition
                       <select
                         className="table-cell-input"
-                        value={editDraft.status}
+                        value={editDraft.status === "Maintenance" ? "Maintenance" : "Operational"}
                         onChange={(e) =>
                           setEditDraft({
                             ...editDraft,
-                            status: e.target.value as RoomFacility["status"],
+                            status: e.target.value === "Maintenance" ? "Maintenance" : "Available",
                           })
                         }
                       >
-                        {ROOM_STATUSES.map((s) => (
-                          <option key={s} value={s}>
-                            {s}
-                          </option>
-                        ))}
+                        <option value="Operational">Operational</option>
+                        <option value="Maintenance">Maintenance</option>
                       </select>
                     </label>
                   </div>
+                  <label style={{ display: "grid", gap: "3px", fontSize: "11px", fontWeight: 600 }}>
+                    Live Status
+                    <output
+                      className="table-cell-input"
+                      style={{ display: "block", cursor: "default" }}
+                    >
+                      {roomStatus}
+                    </output>
+                  </label>
                   {editDraft.specialized && (
                     <label style={{ display: "grid", gap: "3px", fontSize: "11px", fontWeight: 600 }}>
                       Specialized For
@@ -663,9 +756,9 @@ export default function RoomFacilityManager({
                     </span>
                     <span
                       className={
-                        room.status === "Maintenance"
+                        roomStatus === "Maintenance"
                           ? "room-state warning"
-                          : room.status === "Available"
+                          : roomStatus === "Available"
                             ? "room-state available"
                             : "room-state"
                       }
@@ -675,20 +768,20 @@ export default function RoomFacilityManager({
                         fontSize: "11px",
                         fontWeight: 600,
                         background:
-                          room.status === "Available"
+                          roomStatus === "Available"
                             ? "#e6f4ea"
-                            : room.status === "Maintenance"
+                            : roomStatus === "Maintenance"
                               ? "#feefe3"
                               : "#f1f3f4",
                         color:
-                          room.status === "Available"
+                          roomStatus === "Available"
                             ? "#137333"
-                            : room.status === "Maintenance"
+                            : roomStatus === "Maintenance"
                               ? "#b06000"
                               : "#333",
                       }}
                     >
-                      {room.status}
+                      {roomStatus}
                     </span>
                   </div>
                   <h3>{room.code}</h3>
@@ -709,6 +802,106 @@ export default function RoomFacilityManager({
                       <dd>{room.features}</dd>
                     </div>
                   </dl>
+
+                  {liveEvent ? (
+                    <div
+                      style={{
+                        marginTop: "10px",
+                        padding: "8px 10px",
+                        borderRadius: "8px",
+                        background: "#f0fdf4",
+                        border: "1px solid #bbf7d0",
+                        fontSize: "11.5px",
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          marginBottom: "2px",
+                        }}
+                      >
+                        <strong style={{ color: "#166534", fontSize: "10.5px" }}>
+                          IN USE NOW · {formatEventRange(liveEvent)}
+                        </strong>
+                        <span
+                          style={{
+                            fontSize: "10px",
+                            fontWeight: 700,
+                            padding: "1px 6px",
+                            borderRadius: "999px",
+                            background: "#166534",
+                            color: "#fff",
+                          }}
+                        >
+                          Level {liveEvent.level}
+                        </span>
+                      </div>
+                      <div style={{ fontWeight: 600, color: "#111" }}>
+                        {liveEvent.code} — {liveEvent.title}
+                      </div>
+                      <div style={{ color: "#4b5563", fontSize: "11px" }}>
+                        {getEventMajorsLabel(liveEvent)}
+                        {liveEvent.cohort && liveEvent.cohort !== "Both"
+                          ? ` · ${liveEvent.cohort}`
+                          : ""}
+                        {liveEvent.person ? ` · ${liveEvent.person}` : ""}
+                      </div>
+                    </div>
+                  ) : roomEvents.length > 0 ? (
+                    <div
+                      style={{
+                        marginTop: "10px",
+                        padding: "8px 10px",
+                        borderRadius: "8px",
+                        background: "#f8fafc",
+                        border: "1px solid #e2e8f0",
+                        fontSize: "11px",
+                        display: "grid",
+                        gap: "4px",
+                      }}
+                    >
+                      <strong style={{ fontSize: "10.5px", color: "#475569" }}>
+                        Scheduled in {currentSemester} ({roomEvents.length})
+                      </strong>
+                      {roomEvents.slice(0, 3).map((ev) => (
+                        <div
+                          key={ev.id}
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            gap: "6px",
+                            color: "#1e293b",
+                          }}
+                        >
+                          <span style={{ fontWeight: 600 }}>
+                            {ev.code} · L
+                            {(ev.levels?.length ? ev.levels : [ev.level]).join(", ")} (
+                            {getEventMajorsLabel(ev)})
+                          </span>
+                          <span style={{ color: "#64748b", whiteSpace: "nowrap" }}>
+                            {DAY_SHORT[ev.day] || ""} {formatEventRange(ev)}
+                          </span>
+                        </div>
+                      ))}
+                      {roomEvents.length > 3 && (
+                        <span style={{ color: "#64748b", fontSize: "10.5px" }}>
+                          +{roomEvents.length - 3} more session(s)
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      style={{
+                        marginTop: "10px",
+                        fontSize: "11px",
+                        color: "#94a3b8",
+                      }}
+                    >
+                      No classes scheduled in {currentSemester}.
+                    </div>
+                  )}
                   <div
                     style={{
                       display: "flex",

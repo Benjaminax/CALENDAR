@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
-import type { TimetableEvent } from "../App";
+import type { TimetableEvent, TimetableEventsSetter } from "../App";
 
 interface AcademicRolloverModalProps {
   isOpen: boolean;
@@ -10,7 +10,7 @@ interface AcademicRolloverModalProps {
   academicYear: string;
   setAcademicYear: React.Dispatch<React.SetStateAction<string>>;
   events: TimetableEvent[];
-  setEvents: React.Dispatch<React.SetStateAction<TimetableEvent[]>>;
+  setEvents: TimetableEventsSetter;
   cohortOneEnabled?: boolean;
   cohortTwoEnabled?: boolean;
   setCohortOneEnabled?: React.Dispatch<React.SetStateAction<boolean>>;

@@ -7,10 +7,12 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "test": "node --experimental-strip-types --test tests/timetableReplacement.test.mjs tests/workspaceAuth.test.mjs",
     "format": "oxfmt"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",
+    "@vercel/functions": "^3.13.0",
     "date-holidays": "^3.39.2",
     "html-to-image": "^1.11.13",
     "jspdf": "^4.2.1",

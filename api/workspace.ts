@@ -1,5 +1,6 @@
+import { metric } from "@vercel/functions";
 import dns from "node:dns";
-import { MongoClient } from "mongodb";
+import { MongoClient, type Document } from "mongodb";
 
 try {
   dns.setServers(["8.8.8.8", "1.1.1.1"]);
@@ -8,6 +9,26 @@ try {
 }
 
 const DB_NAME = process.env.MONGODB_DB || "Academic-City-Calender";
+const WORKSPACE_SNAPSHOTS = "workspace_snapshots";
+const VALID_COLLECTIONS = ["courses", "faculty", "rooms", "events", "settings"] as const;
+type WorkspaceCollection = (typeof VALID_COLLECTIONS)[number];
+type WorkspaceSnapshot = Document & {
+  _id: string;
+  revision: number;
+  data: unknown;
+};
+export type WorkspaceRole = "Student" | "Teacher" | "Admin";
+export type WorkspaceIdentity = { email: string; role: WorkspaceRole };
+
+export class WorkspaceAuthError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "WorkspaceAuthError";
+    this.status = status;
+  }
+}
 
 const globalForMongo = globalThis as unknown as {
   __mongoClientPromise?: Promise<MongoClient>;
@@ -23,104 +44,361 @@ function getMongoClient(): Promise<MongoClient> | null {
   return globalForMongo.__mongoClientPromise;
 }
 
-const VALID_COLLECTIONS = new Set(["courses", "faculty", "rooms", "events", "settings"]);
+function normalizeEmail(value: unknown): string {
+  return typeof value === "string" ? value.trim().toLowerCase() : "";
+}
+
+async function getRoleForEmail(email: string, client: MongoClient): Promise<WorkspaceRole> {
+  const admins = new Set(
+    (process.env.ADMIN_EMAILS || "").split(",").map(normalizeEmail).filter(Boolean),
+  );
+  if (admins.has(email)) return "Admin";
+
+  const db = client.db(DB_NAME);
+  const snapshot = await db
+    .collection<WorkspaceSnapshot>(WORKSPACE_SNAPSHOTS)
+    .findOne({ _id: "faculty" });
+  const faculty = Array.isArray(snapshot?.data)
+    ? snapshot.data
+    : await db
+        .collection("faculty")
+        .find({}, { projection: { email: 1, _id: 0 } })
+        .toArray();
+  return faculty.some((member) => isRecord(member) && normalizeEmail(member.email) === email)
+    ? "Teacher"
+    : "Student";
+}
+
+export async function resolveWorkspaceIdentity(
+  authorization: string | undefined,
+): Promise<WorkspaceIdentity> {
+  const token = /^Bearer\s+([^\s]+)$/i.exec(authorization || "")?.[1];
+  if (!token) {
+    throw new WorkspaceAuthError("Sign in with your Academic City Google account.", 401);
+  }
+
+  let response: Response;
+  try {
+    response = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  } catch {
+    throw new WorkspaceAuthError("Google sign-in verification is unavailable. Try again.", 503);
+  }
+  if (!response.ok) {
+    throw new WorkspaceAuthError("Google sign-in expired or is invalid. Sign in again.", 401);
+  }
+
+  const profile: unknown = await response.json();
+  if (
+    !isRecord(profile) ||
+    profile.email_verified !== true ||
+    !normalizeEmail(profile.email).endsWith("@acity.edu.gh")
+  ) {
+    throw new WorkspaceAuthError("Use a verified @acity.edu.gh Google Workspace account.", 403);
+  }
+
+  const email = normalizeEmail(profile.email);
+  const clientPromise = getMongoClient();
+  if (!clientPromise) {
+    throw new WorkspaceAuthError("The workspace database is not configured.", 503);
+  }
+
+  const client = await clientPromise;
+  return { email, role: await getRoleForEmail(email, client) };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isWorkspaceCollection(value: unknown): value is WorkspaceCollection {
+  return typeof value === "string" && VALID_COLLECTIONS.includes(value as WorkspaceCollection);
+}
+
+function stripMongoId(value: Record<string, unknown>) {
+  const copy = { ...value };
+  delete copy._id;
+  return copy;
+}
+
+function sanitizeUnavailability(
+  value: unknown,
+): { day: number; slot: number; reason: string }[] | null {
+  if (!Array.isArray(value) || value.length > 80) return null;
+  const sanitized: { day: number; slot: number; reason: string }[] = [];
+  for (const entry of value) {
+    if (
+      !isRecord(entry) ||
+      !Number.isInteger(entry.day) ||
+      (entry.day as number) < 0 ||
+      (entry.day as number) > 5 ||
+      !Number.isInteger(entry.slot) ||
+      (entry.slot as number) < 0 ||
+      (entry.slot as number) > 31 ||
+      typeof entry.reason !== "string" ||
+      entry.reason.length > 250
+    ) {
+      return null;
+    }
+    sanitized.push({
+      day: entry.day as number,
+      slot: entry.slot as number,
+      reason: entry.reason,
+    });
+  }
+  return sanitized;
+}
+
+export function redactFacultyForRole(faculty: unknown, identity: WorkspaceIdentity): unknown {
+  if (identity.role === "Admin" || !Array.isArray(faculty)) return faculty;
+  return faculty.map((member) => {
+    if (!isRecord(member)) return member;
+    return normalizeEmail(member.email) === identity.email ? member : { ...member, email: "" };
+  });
+}
+
+export function mergeTeacherUnavailability(
+  currentFaculty: unknown[],
+  submittedFaculty: Record<string, unknown>[],
+  email: string,
+): { data: unknown[] } | { error: { status: number; message: string } } {
+  const savedMatches = currentFaculty.filter(
+    (member) => isRecord(member) && normalizeEmail(member.email) === email,
+  );
+  const submittedMatches = submittedFaculty.filter(
+    (member) => normalizeEmail(member.email) === email,
+  );
+  if (savedMatches.length !== 1 || submittedMatches.length !== 1) {
+    return { error: { status: 403, message: "No unique faculty record matches your account." } };
+  }
+
+  const unavailability = sanitizeUnavailability(submittedMatches[0].unavailability);
+  if (!unavailability) {
+    return { error: { status: 400, message: "Invalid unavailability data." } };
+  }
+
+  return {
+    data: currentFaculty.map((member) => {
+      if (!isRecord(member)) return member;
+      const saved = stripMongoId(member);
+      return normalizeEmail(member.email) === email ? { ...saved, unavailability } : saved;
+    }),
+  };
+}
+
+export async function handleAuthRequest(
+  method: string,
+  authorization?: string,
+): Promise<{ status: number; payload: Record<string, unknown> }> {
+  if (method !== "POST") {
+    return { status: 405, payload: { error: "Method not allowed." } };
+  }
+  try {
+    const identity = await resolveWorkspaceIdentity(authorization);
+    return { status: 200, payload: { email: identity.email, role: identity.role } };
+  } catch (error) {
+    if (error instanceof WorkspaceAuthError) {
+      return { status: error.status, payload: { error: error.message } };
+    }
+    throw error;
+  }
+}
 
 export async function handleWorkspaceRequest(
   method: string,
   body?: unknown,
+  authorization?: string,
 ): Promise<{ status: number; payload: Record<string, unknown> }> {
-  const clientPromise = getMongoClient();
-  if (!clientPromise) {
-    return {
-      status: 200,
-      payload: {
-        configured: false,
-        message: "MONGODB_URI is not configured yet. Using browser localStorage.",
-      },
-    };
+  if (method !== "GET" && method !== "PUT" && method !== "POST") {
+    return { status: 405, payload: { error: "Method not allowed." } };
   }
 
+  let identity: WorkspaceIdentity;
+  try {
+    identity = await resolveWorkspaceIdentity(authorization);
+  } catch (error) {
+    if (error instanceof WorkspaceAuthError) {
+      return { status: error.status, payload: { error: error.message } };
+    }
+    throw error;
+  }
+
+  const clientPromise = getMongoClient();
+  if (!clientPromise) {
+    return { status: 503, payload: { error: "The workspace database is not configured." } };
+  }
   const client = await clientPromise;
   const db = client.db(DB_NAME);
 
   if (method === "GET") {
-    const [courses, faculty, rooms, events, settingsDocs] = await Promise.all([
-      db.collection("courses").find({}, { projection: { _id: 0 } }).toArray(),
-      db.collection("faculty").find({}, { projection: { _id: 0 } }).toArray(),
-      db.collection("rooms").find({}, { projection: { _id: 0 } }).toArray(),
-      db.collection("events").find({}, { projection: { _id: 0 } }).toArray(),
-      db.collection("settings").find({}, { projection: { _id: 0 } }).toArray(),
+    const [snapshots, legacyCollections] = await Promise.all([
+      db
+        .collection<WorkspaceSnapshot>(WORKSPACE_SNAPSHOTS)
+        .find({ _id: { $in: [...VALID_COLLECTIONS] } })
+        .toArray(),
+      Promise.all(
+        VALID_COLLECTIONS.map((name) =>
+          db
+            .collection(name)
+            .find({}, { projection: { _id: 0 } })
+            .toArray(),
+        ),
+      ),
     ]);
+
+    const snapshotByName = new Map(snapshots.map((snapshot) => [String(snapshot._id), snapshot]));
+    const legacyByName = new Map(
+      VALID_COLLECTIONS.map((name, index) => [name, legacyCollections[index]]),
+    );
+    const getData = (name: WorkspaceCollection) =>
+      snapshotByName.get(name)?.data ??
+      (name === "settings"
+        ? (legacyByName.get(name)?.[0] ?? null)
+        : (legacyByName.get(name) ?? []));
+    const getRevision = (name: WorkspaceCollection) => {
+      const revision = snapshotByName.get(name)?.revision;
+      return typeof revision === "number" && Number.isSafeInteger(revision) ? revision : 0;
+    };
+
+    const data = {
+      courses: getData("courses"),
+      faculty: getData("faculty"),
+      rooms: getData("rooms"),
+      events: getData("events"),
+      settings: getData("settings"),
+    };
+    data.faculty = redactFacultyForRole(data.faculty, identity);
 
     return {
       status: 200,
       payload: {
         configured: true,
         database: DB_NAME,
-        courses,
-        faculty,
-        rooms,
-        events,
-        settings: settingsDocs[0] ?? null,
+        ...data,
+        revisions: Object.fromEntries(VALID_COLLECTIONS.map((name) => [name, getRevision(name)])),
       },
     };
   }
 
   if (method === "PUT" || method === "POST") {
-    const parsed = (body && typeof body === "object" ? body : {}) as {
-      collection?: string;
-      data?: unknown;
-    };
-
-    const collectionName = parsed.collection;
-    if (!collectionName || !VALID_COLLECTIONS.has(collectionName)) {
-      return {
-        status: 400,
-        payload: { error: "Invalid collection name." },
-      };
+    if (!isRecord(body) || !isWorkspaceCollection(body.collection)) {
+      return { status: 400, payload: { error: "Invalid workspace collection." } };
     }
 
-    const col = db.collection(collectionName);
-
-    if (collectionName === "settings") {
-      const doc = (parsed.data && typeof parsed.data === "object" ? parsed.data : {}) as Record<
-        string,
-        unknown
-      >;
-      await col.replaceOne({ _key: "workspace_settings" }, { _key: "workspace_settings", ...doc }, { upsert: true });
-      return { status: 200, payload: { ok: true, collection: "settings" } };
+    const collection = body.collection;
+    if (identity.role !== "Admin" && !(identity.role === "Teacher" && collection === "faculty")) {
+      return { status: 403, payload: { error: "Your account cannot edit this workspace data." } };
+    }
+    const expectedRevision = body.revision;
+    if (
+      typeof expectedRevision !== "number" ||
+      !Number.isSafeInteger(expectedRevision) ||
+      expectedRevision < 0 ||
+      expectedRevision >= Number.MAX_SAFE_INTEGER
+    ) {
+      return { status: 400, payload: { error: "A valid workspace revision is required." } };
     }
 
-    const items = Array.isArray(parsed.data) ? parsed.data : [];
-    await col.deleteMany({});
-    if (items.length > 0) {
-      await col.insertMany(
-        items.map((item) => {
-          const copy = { ...(item as Record<string, unknown>) };
-          delete copy._id;
-          return copy;
-        }),
+    let data: unknown;
+    if (collection === "settings") {
+      if (!isRecord(body.data)) {
+        return { status: 400, payload: { error: "Settings must be an object." } };
+      }
+      data = stripMongoId(body.data);
+    } else {
+      if (!Array.isArray(body.data) || !body.data.every(isRecord)) {
+        return {
+          status: 400,
+          payload: { error: "Workspace collections must be arrays of records." },
+        };
+      }
+      data = body.data.map(stripMongoId);
+    }
+
+    const snapshots = db.collection<WorkspaceSnapshot>(WORKSPACE_SNAPSHOTS);
+    if (identity.role === "Teacher") {
+      const currentSnapshot = await snapshots.findOne({ _id: "faculty" });
+      const currentFaculty = Array.isArray(currentSnapshot?.data)
+        ? currentSnapshot.data
+        : await db
+            .collection("faculty")
+            .find({}, { projection: { _id: 0 } })
+            .toArray();
+      const mergeResult = mergeTeacherUnavailability(
+        currentFaculty,
+        data as Record<string, unknown>[],
+        identity.email,
       );
+      if ("error" in mergeResult) {
+        return { status: mergeResult.error.status, payload: { error: mergeResult.error.message } };
+      }
+      data = mergeResult.data;
+    }
+
+    const nextRevision = expectedRevision + 1;
+    const result = await snapshots.updateOne(
+      { _id: collection, revision: expectedRevision },
+      { $set: { data }, $inc: { revision: 1 } },
+    );
+
+    if (result.matchedCount === 0) {
+      if (expectedRevision !== 0) {
+        return {
+          status: 409,
+          payload: {
+            error: "Workspace data changed elsewhere. Reload before saving.",
+            conflict: true,
+          },
+        };
+      }
+
+      try {
+        await snapshots.insertOne({ _id: collection, revision: nextRevision, data });
+      } catch (error) {
+        if (isRecord(error) && error.code === 11000) {
+          return {
+            status: 409,
+            payload: {
+              error: "Workspace data changed elsewhere. Reload before saving.",
+              conflict: true,
+            },
+          };
+        }
+        throw error;
+      }
     }
 
     return {
       status: 200,
-      payload: { ok: true, collection: collectionName, count: items.length },
+      payload: { ok: true, collection, revision: nextRevision },
     };
   }
 
-  return { status: 405, payload: { error: "Method not allowed" } };
+  return { status: 405, payload: { error: "Method not allowed." } };
 }
 
 export default async function handler(req: any, res: any) {
+  const startedAt = performance.now();
+  let outcome = "error";
   try {
-    const result = await handleWorkspaceRequest(req.method || "GET", req.body);
+    const result = await handleWorkspaceRequest(
+      req.method || "GET",
+      req.body,
+      req.headers?.authorization,
+    );
+    outcome = result.status < 400 ? "success" : "error";
+    res.setHeader("Cache-Control", "no-store");
     res.status(result.status).json(result.payload);
   } catch (err) {
     console.error("MongoDB workspace API error:", err);
+    res.setHeader("Cache-Control", "no-store");
     res.status(500).json({
       configured: true,
-      error: err instanceof Error ? err.message : "Database error",
+      error: "Workspace database operation failed.",
     });
+  } finally {
+    metric("workspace.requests", 1, { outcome });
+    metric("workspace.request_duration_ms", performance.now() - startedAt, { outcome });
   }
 }

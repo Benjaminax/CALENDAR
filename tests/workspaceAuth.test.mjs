@@ -1,0 +1,145 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  mergeTeacherUnavailability,
+  redactFacultyForRole,
+  resolveWorkspaceIdentity,
+  WorkspaceAuthError,
+} from "../api/workspace.ts";
+
+test("requires a bearer token before contacting Google", async () => {
+  await assert.rejects(resolveWorkspaceIdentity(undefined), (error) => {
+    assert.ok(error instanceof WorkspaceAuthError);
+    assert.equal(error.status, 401);
+    return true;
+  });
+});
+
+test("rejects unverified and non-campus Google accounts", async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({ email: "person@outside.example", email_verified: true }), {
+        status: 200,
+      });
+    await assert.rejects(resolveWorkspaceIdentity("Bearer token"), (error) => {
+      assert.equal(error.status, 403);
+      return true;
+    });
+
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({ email: "person@acity.edu.gh", email_verified: false }), {
+        status: 200,
+      });
+    await assert.rejects(resolveWorkspaceIdentity("Bearer token"), (error) => {
+      assert.equal(error.status, 403);
+      return true;
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("fails closed when the workspace database is not configured", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalMongoUri = process.env.MONGODB_URI;
+  delete process.env.MONGODB_URI;
+  try {
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({ email: "student@acity.edu.gh", email_verified: true }), {
+        status: 200,
+      });
+    await assert.rejects(resolveWorkspaceIdentity("Bearer token"), (error) => {
+      assert.equal(error.status, 503);
+      return true;
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalMongoUri === undefined) delete process.env.MONGODB_URI;
+    else process.env.MONGODB_URI = originalMongoUri;
+  }
+});
+
+test("redacts faculty emails for students while preserving the teacher's own email", () => {
+  const faculty = [
+    { id: "one", email: "teacher.one@acity.edu.gh" },
+    { id: "two", email: "teacher.two@acity.edu.gh" },
+  ];
+
+  assert.deepEqual(
+    redactFacultyForRole(faculty, { role: "Teacher", email: "teacher.one@acity.edu.gh" }),
+    [
+      { id: "one", email: "teacher.one@acity.edu.gh" },
+      { id: "two", email: "" },
+    ],
+  );
+  assert.deepEqual(redactFacultyForRole(faculty, { role: "Student", email: "" }), [
+    { id: "one", email: "" },
+    { id: "two", email: "" },
+  ]);
+  assert.deepEqual(redactFacultyForRole(faculty, { role: "Admin", email: "" }), faculty);
+});
+
+test("teacher updates can change only their own unavailability", () => {
+  const current = [
+    {
+      id: "one",
+      email: "teacher.one@acity.edu.gh",
+      name: "Teacher One",
+      unavailability: [],
+    },
+    {
+      id: "two",
+      email: "teacher.two@acity.edu.gh",
+      name: "Teacher Two",
+      unavailability: [],
+    },
+  ];
+  const submitted = [
+    {
+      id: "one",
+      email: "teacher.one@acity.edu.gh",
+      name: "Changed Name",
+      unavailability: [{ day: 2, slot: 4, reason: "Class" }],
+    },
+    {
+      id: "two",
+      email: "",
+      name: "Changed Other Name",
+      unavailability: [{ day: 3, slot: 5, reason: "Changed" }],
+    },
+  ];
+
+  assert.deepEqual(mergeTeacherUnavailability(current, submitted, "teacher.one@acity.edu.gh"), {
+    data: [
+      {
+        id: "one",
+        email: "teacher.one@acity.edu.gh",
+        name: "Teacher One",
+        unavailability: [{ day: 2, slot: 4, reason: "Class" }],
+      },
+      current[1],
+    ],
+  });
+});
+
+test("teacher update rejects malformed availability and duplicate identity rows", () => {
+  const current = [{ id: "one", email: "teacher.one@acity.edu.gh", unavailability: [] }];
+  const invalidAvailability = [
+    {
+      email: "teacher.one@acity.edu.gh",
+      unavailability: [{ day: 9, slot: 0, reason: "Invalid" }],
+    },
+  ];
+  assert.equal(
+    "error" in mergeTeacherUnavailability(current, invalidAvailability, "teacher.one@acity.edu.gh"),
+    true,
+  );
+
+  const duplicate = [...current, ...current];
+  assert.equal(
+    "error" in
+      mergeTeacherUnavailability(duplicate, invalidAvailability, "teacher.one@acity.edu.gh"),
+    true,
+  );
+});
