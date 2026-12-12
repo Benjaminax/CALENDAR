@@ -9,6 +9,34 @@ function findCourseForEvent(event: TimetableEvent, courses: CourseData[]) {
   });
 }
 
+export function isRoomCompatibleWithCourse(
+  room: RoomFacility,
+  course: CourseData | undefined,
+  eventType: TimetableEvent["type"],
+) {
+  if (room.status === "Maintenance") return false;
+  const assignmentCategory =
+    room.assignmentCategory ??
+    (room.specialized || room.type === "Lab" ? "Specialized" : "General-purpose");
+  const isSpecialized = assignmentCategory === "Specialized";
+  const requirement = course?.roomRequirement?.trim().toLowerCase() ?? "";
+  const specialization = room.specializedFor?.trim().toLowerCase() ?? "";
+  const specializationMatches =
+    Boolean(requirement) &&
+    (specialization.includes(requirement) || requirement.includes(specialization));
+
+  if (isSpecialized && !specializationMatches && room.allowGeneralUse !== true) return false;
+  if (eventType === "Practical" && room.type !== "Lab" && !room.allowGeneralUse) return false;
+  if (
+    !isSpecialized &&
+    requirement &&
+    !room.features.toLowerCase().includes(requirement)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function getClassRequiredCapacity(event: TimetableEvent, courses: CourseData[]) {
   if (event.enrollment !== undefined) return event.enrollment;
 
@@ -27,7 +55,24 @@ export function isScheduleEventInProgress(
   now: Date,
   timingGrid: ComputedTimingGrid,
 ) {
-  const todayDayIndex = (now.getDay() + 6) % 7;
+  const ghanaTimeParts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Africa/Accra",
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(now);
+  const parts = Object.fromEntries(ghanaTimeParts.map((part) => [part.type, part.value]));
+  const weekdayIndexes: Record<string, number> = {
+    Mon: 0,
+    Tue: 1,
+    Wed: 2,
+    Thu: 3,
+    Fri: 4,
+    Sat: 5,
+    Sun: 6,
+  };
+  const todayDayIndex = weekdayIndexes[parts.weekday];
   if (event.day !== todayDayIndex) return false;
 
   const endIndex = Math.min(timingGrid.endTimes.length - 1, event.start + (event.span || 1) - 1);
@@ -35,7 +80,7 @@ export function isScheduleEventInProgress(
   const end = timingGrid.endTimes[endIndex];
   if (!start || !end) return false;
 
-  const currentMinutes = now.getHours() * 60 + now.getMinutes();
+  const currentMinutes = Number(parts.hour) * 60 + Number(parts.minute);
   const startMinutes = start[0] * 60 + start[1];
   const endMinutes = end[0] * 60 + end[1];
   return currentMinutes >= startMinutes && currentMinutes < endMinutes;
@@ -50,7 +95,7 @@ export function getLiveRoomStatuses(
 ) {
   return new Map(
     rooms.map((room) => {
-      if (room.status === "Maintenance") return [room.code, room.status] as const;
+      if (room.status === "Maintenance") return [room.code, "Under maintenance"] as const;
       const isInUse = events.some(
         (event) =>
           !event.onlineMeeting &&
@@ -58,7 +103,7 @@ export function getLiveRoomStatuses(
           event.semester === activeSemester &&
           isScheduleEventInProgress(event, now, timingGrid),
       );
-      return [room.code, isInUse ? "In use" : "Available"] as const;
+      return [room.code, isInUse ? "In session" : "Available"] as const;
     }),
   );
 }
@@ -83,13 +128,14 @@ export function reassignEventsFromUnavailableRooms(
 
   for (const event of affectedEvents) {
     const requiredCapacity = getClassRequiredCapacity(event, courses);
+    const matchingCourse = findCourseForEvent(event, courses);
     const candidates = rooms
       .filter(
         (room) =>
           room.status !== "Maintenance" &&
           !unavailableRoomCodes.has(room.code) &&
           room.capacity >= requiredCapacity &&
-          (event.type === "Practical" ? room.type === "Lab" : room.type !== "Lab"),
+          isRoomCompatibleWithCourse(room, matchingCourse, event.type),
       )
       .sort((a, b) => a.capacity - b.capacity || a.code.localeCompare(b.code));
 

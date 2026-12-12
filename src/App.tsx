@@ -16,11 +16,22 @@ import {
   getTimetableEventMajorCodes,
 } from "./lib/courseProgrammes";
 import { repairDemoSchedule } from "./lib/demoScheduleRepair";
+import { deriveSessionDistribution } from "./lib/sessionDistribution";
+import {
+  approveTimetable,
+  invalidateTimetableApproval,
+  markLecturerConfirmed,
+  requestTimetableRevision,
+  type ApprovalAuditEntry,
+  type ApprovalStatus,
+  type RevisionRequest,
+} from "./lib/approvalWorkflow";
 import {
   ACADEMIC_PROGRAMMES,
   DEFAULT_ACADEMIC_PROGRAMME_RECORDS,
   type AcademicProgrammeRecord,
 } from "./lib/academicProgrammes";
+import type { StudentPopulationRecord } from "./lib/academicPopulations";
 import {
   readSpreadsheetFile,
   parseCoursesFromSpreadsheetRows,
@@ -102,6 +113,9 @@ export interface FacultyMember {
   coursesHandled?: string[];
   unavailability: { day: number; slot: number; reason: string }[];
   saturdayOptIn?: boolean;
+  approvalStatus?: ApprovalStatus;
+  revisionRequests?: RevisionRequest[];
+  approvalAudit?: ApprovalAuditEntry[];
 }
 
 function ensureUniqueFacultyIds(faculty: FacultyMember[]): FacultyMember[] {
@@ -156,6 +170,8 @@ export interface RoomFacility {
   type: "Lab" | "Lecture" | "Auditorium" | "Hall";
   specialized?: boolean;
   specializedFor?: string;
+  assignmentCategory?: "General-purpose" | "Specialized";
+  allowGeneralUse?: boolean;
   features: string;
   status: "Available" | "In use" | "Maintenance";
 }
@@ -184,6 +200,8 @@ export interface CourseData {
   electiveTrack?: string;
   electiveMajor?: Programme;
   electiveSemester?: 1 | 2;
+  roomRequirement?: string;
+  groupLecturers?: Partial<Record<"Group A" | "Group B", string[]>>;
   enrollment: number;
   faculty: string;
   requiresSplit: boolean;
@@ -3303,6 +3321,8 @@ function AdminPortal({
   setEvents,
   academicProgrammes,
   setAcademicProgrammes,
+  studentPopulationRecords,
+  setStudentPopulationRecords,
   faculty,
   setFaculty,
   rooms,
@@ -3343,6 +3363,8 @@ function AdminPortal({
   setEvents: TimetableEventsSetter;
   academicProgrammes: AcademicProgrammeRecord[];
   setAcademicProgrammes: React.Dispatch<React.SetStateAction<AcademicProgrammeRecord[]>>;
+  studentPopulationRecords: StudentPopulationRecord[];
+  setStudentPopulationRecords: React.Dispatch<React.SetStateAction<StudentPopulationRecord[]>>;
   faculty: FacultyMember[];
   setFaculty: React.Dispatch<React.SetStateAction<FacultyMember[]>>;
   rooms: RoomFacility[];
@@ -3418,10 +3440,18 @@ function AdminPortal({
   const prevIndexRef = useRef(0);
 
   // Timetables view mode state
-  const [viewMode, setViewMode] = useSessionState<"programme" | "lecturer" | "classroom">(
+  const [viewMode, setViewMode] = useSessionState<
+    "programme" | "lecturer" | "classroom" | "course" | "group" | "elective"
+  >(
     "ac_admin_timetable_view",
     "programme",
-    (value) => value === "programme" || value === "lecturer" || value === "classroom",
+    (value) =>
+      value === "programme" ||
+      value === "lecturer" ||
+      value === "classroom" ||
+      value === "course" ||
+      value === "group" ||
+      value === "elective",
   );
   const [selectedMajor, setSelectedMajor] = useSessionState<Programme>(
     "ac_admin_timetable_major",
@@ -3498,6 +3528,14 @@ function AdminPortal({
     "Computer Lab 1",
     (value) => typeof value === "string",
   );
+  const [selectedCourseCode, setSelectedCourseCode] = useSessionState(
+    "ac_admin_timetable_course",
+    "",
+    (value) => typeof value === "string",
+  );
+  const [selectedStudentGroup, setSelectedStudentGroup] = useSessionState<
+    "All" | "Group A" | "Group B"
+  >("ac_admin_timetable_group", "All", (value) => value === "All" || value === "Group A" || value === "Group B");
   const timetableRef = useRef<HTMLElement | null>(null);
   const [studentCalendarApp, setStudentCalendarApp] = useState<"google" | "apple">("google");
   const classroomOptions = useMemo(
@@ -3513,6 +3551,14 @@ function AdminPortal({
     if (!selectedName) return null;
     return faculty.find((member) => normalizeLecturerName(member.name) === selectedName) ?? null;
   }, [faculty, selectedLecturer]);
+  const timetableCourseOptions = useMemo(
+    () =>
+      [...courses, ...trackElectiveCourses].filter(
+        (course, index, all) =>
+          all.findIndex((candidate) => candidate.code === course.code) === index,
+      ),
+    [courses, trackElectiveCourses],
+  );
   const moveClassroom = (direction: -1 | 1) => {
     const currentIndex = classroomOptions.indexOf(selectedRoom);
     const baseIndex = currentIndex < 0 ? 0 : currentIndex;
@@ -3537,8 +3583,6 @@ function AdminPortal({
     department: departmentOptions[0] ?? "",
     faculty: "",
     weeklyHours: "3",
-    credits: "3",
-    enrollment: "0",
     courseType: "Core",
     electiveMajor: "CS" as Programme,
     electiveTrack: "",
@@ -3755,10 +3799,10 @@ function AdminPortal({
     (status) => status === "Available",
   ).length;
   const inUseRoomCount = [...liveRoomStatuses.values()].filter(
-    (status) => status === "In use",
+    (status) => status === "In session",
   ).length;
   const maintenanceRoomCount = [...liveRoomStatuses.values()].filter(
-    (status) => status === "Maintenance",
+    (status) => status === "Under maintenance",
   ).length;
   const operationalRoomCount = availableRoomCount + inUseRoomCount;
   const currentRoomOccupancyPercent =
@@ -3988,11 +4032,25 @@ function AdminPortal({
       return activeSemesterEvents.filter((event) =>
         eventIncludesLecturer(event, selectedLecturerMember.name),
       );
-    } else {
+    } else if (viewMode === "classroom") {
       return activeSemesterEvents.filter((ev) =>
         selectedRoom === ONLINE_MEETING_ROOM
           ? ev.onlineMeeting
           : !ev.onlineMeeting && ev.room === selectedRoom,
+      );
+    } else if (viewMode === "course") {
+      return activeSemesterEvents.filter(
+        (event) =>
+          selectedCourseCode &&
+          normalizeCourseIdentifier(event.code) === normalizeCourseIdentifier(selectedCourseCode),
+      );
+    } else if (viewMode === "group") {
+      return activeSemesterEvents.filter((event) => event.group === selectedStudentGroup);
+    } else {
+      return activeSemesterEvents.filter((event) =>
+        selectedAdminElective === "core"
+          ? !event.electiveTracks?.length
+          : event.electiveTracks?.includes(selectedAdminElective),
       );
     }
   }, [
@@ -4007,6 +4065,9 @@ function AdminPortal({
     selectedLecturer,
     selectedLecturerMember,
     selectedRoom,
+    selectedCourseCode,
+    selectedStudentGroup,
+    selectedAdminElective,
   ]);
   const selectedAdminSemesterKey = selectedAdminSemester === 1 ? "semester1" : "semester2";
   const adminElectiveScope = `${selectedMajor}:${selectedLevel}:${currentSemester}`;
@@ -4162,8 +4223,7 @@ function AdminPortal({
     const department = courseForm.department.trim();
     const courseFaculty = courseForm.faculty.trim();
     const weeklyHours = Number(courseForm.weeklyHours);
-    const credits = Number(courseForm.credits);
-    const enrollment = Number(courseForm.enrollment);
+    const sessionDistribution = deriveSessionDistribution(weeklyHours);
     const isElective = courseForm.courseType === "Elective";
     const electiveMajor = courseForm.electiveMajor;
     const createNewTrack = courseForm.electiveTrack === createElectiveTrackOption;
@@ -4237,28 +4297,19 @@ function AdminPortal({
       return;
     }
 
-    if (!Number.isInteger(credits) || credits < 1 || credits > 12) {
-      setCourseFormError("Credits must be a whole number between 1 and 12.");
-      setCourseFormSuccess(null);
-      return;
-    }
-
-    if (!Number.isInteger(enrollment) || enrollment < 0) {
-      setCourseFormError("Enrollment must be a whole number of 0 or more.");
-      setCourseFormSuccess(null);
-      return;
-    }
-
     setCourses((previousCourses) => [
       ...previousCourses,
       {
         code,
         title: isElective && !/\s*\(Elective\)$/i.test(title) ? `${title} (Elective)` : title,
         department,
-        credits,
+        credits: 0,
         lectureHours: weeklyHours,
         labHours: 0,
-        weeklySessionHours: weeklyHours === 4 ? [2, 2] : [weeklyHours],
+        weeklySessionHours: sessionDistribution,
+        sessionSplit: sessionDistribution.join("+"),
+        totalScheduledPeriods: weeklyHours,
+        sections: 1,
         ...(isElective
           ? {
               electiveTrack: trackName,
@@ -4266,10 +4317,9 @@ function AdminPortal({
               electiveSemester: semester,
             }
           : {}),
-        enrollment,
+        enrollment: 0,
         faculty: courseFaculty,
         requiresSplit: false,
-        groupAllocation: "Single Section",
         examPaperStatus: "Draft",
       },
     ]);
@@ -4305,8 +4355,6 @@ function AdminPortal({
       department: departmentOptions[0] ?? "",
       faculty: "",
       weeklyHours: "3",
-      credits: "3",
-      enrollment: "0",
       courseType: "Core",
       electiveMajor: "CS",
       electiveTrack: "",
@@ -4315,11 +4363,7 @@ function AdminPortal({
     });
     setCourseFormError(null);
     setCourseFormSuccess(
-      isElective
-        ? `${code} added to ${trackName} · Semester ${semester}.`
-        : weeklyHours === 4
-          ? `${code} added with two separate 2-hour sessions per week.`
-          : `${code} added with one ${weeklyHours}-hour session per week.`,
+      `${code} added with ${sessionDistribution.join("+")} weekly session distribution${isElective ? ` in ${trackName} · Semester ${semester}` : ""}.`,
     );
   };
 
@@ -5463,10 +5507,11 @@ function AdminPortal({
                             month: "short",
                             day: "numeric",
                           });
+                          const now = new Date().toISOString();
                           setFaculty((prev) =>
                             prev.map((item) =>
                               item.confirmed && !item.adminApproved
-                                ? { ...item, adminApproved: true, adminApprovedAt: nowLabel }
+                                ? approveTimetable(item, "Admin", now)
                                 : item,
                             ),
                           );
@@ -5557,13 +5602,14 @@ function AdminPortal({
                           )}
                           <button
                             type="button"
+                            disabled={!f.confirmed && !f.adminApproved}
                             style={{
                               fontSize: "11px",
                               padding: "4px 8px",
                               border: "1px solid #ccc",
                               background: "#fff",
                               borderRadius: "4px",
-                              cursor: "pointer",
+                              cursor: !f.confirmed && !f.adminApproved ? "not-allowed" : "pointer",
                             }}
                             onClick={() => {
                               setViewMode("lecturer");
@@ -5589,23 +5635,19 @@ function AdminPortal({
                               fontWeight: 600,
                             }}
                             onClick={() => {
-                              const nowLabel = new Date().toLocaleDateString(undefined, {
-                                month: "short",
-                                day: "numeric",
-                              });
+                              const now = new Date().toISOString();
                               setFaculty((prev) =>
                                 prev.map((item) => {
                                   if (item.id !== f.id) return item;
                                   if (item.adminApproved) {
-                                    return { ...item, adminApproved: false, adminApprovedAt: null };
+                                    return {
+                                      ...item,
+                                      adminApproved: false,
+                                      adminApprovedAt: null,
+                                      approvalStatus: "Lecturer confirmed",
+                                    };
                                   }
-                                  return {
-                                    ...item,
-                                    confirmed: true,
-                                    confirmedAt: item.confirmedAt || "Admin sign-off",
-                                    adminApproved: true,
-                                    adminApprovedAt: nowLabel,
-                                  };
+                                  return approveTimetable(item, "Admin", now);
                                 }),
                               );
                             }}
@@ -5741,6 +5783,30 @@ function AdminPortal({
                   >
                     <Icon name="building-03" />
                     <span>Classroom</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`tt-tab-btn ${viewMode === "course" ? "active" : ""}`}
+                    onClick={() => setViewMode("course")}
+                  >
+                    <Icon name="book-open-01" />
+                    <span>Course</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`tt-tab-btn ${viewMode === "group" ? "active" : ""}`}
+                    onClick={() => setViewMode("group")}
+                  >
+                    <Icon name="user-group-02" />
+                    <span>Student Group</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`tt-tab-btn ${viewMode === "elective" ? "active" : ""}`}
+                    onClick={() => setViewMode("elective")}
+                  >
+                    <Icon name="book-open-01" />
+                    <span>Elective Track</span>
                   </button>
                 </div>
 
@@ -5977,6 +6043,58 @@ function AdminPortal({
                     </div>
                   </div>
                 )}
+                {viewMode === "course" && (
+                  <div className="tt-filter-item">
+                    <span className="tt-filter-label">Course</span>
+                    <select
+                      className="tt-filter-select"
+                      value={selectedCourseCode}
+                      onChange={(event) => setSelectedCourseCode(event.target.value)}
+                    >
+                      <option value="">Select a course</option>
+                      {timetableCourseOptions.map((course) => (
+                        <option key={course.code} value={course.code}>
+                          {course.code} - {course.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                {viewMode === "group" && (
+                  <div className="tt-filter-item">
+                    <span className="tt-filter-label">Student group</span>
+                    <select
+                      className="tt-filter-select"
+                      value={selectedStudentGroup}
+                      onChange={(event) =>
+                        setSelectedStudentGroup(
+                          event.target.value as "All" | "Group A" | "Group B",
+                        )
+                      }
+                    >
+                      <option value="All">All students</option>
+                      <option value="Group A">Group A</option>
+                      <option value="Group B">Group B</option>
+                    </select>
+                  </div>
+                )}
+                {viewMode === "elective" && (
+                  <div className="tt-filter-item">
+                    <span className="tt-filter-label">Elective track</span>
+                    <select
+                      className="tt-filter-select"
+                      value={selectedAdminElective}
+                      onChange={(event) => setSelectedAdminElective(event.target.value)}
+                    >
+                      <option value="core">Core courses</option>
+                      {safeElectiveTracks.map((track) => (
+                        <option key={`${track.major}-${track.name}`} value={track.name}>
+                          {track.name} ({track.major})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -6018,6 +6136,8 @@ function AdminPortal({
                           ? `Approved by Admin (${reviewedLecturer.adminApprovedAt || "Verified"})`
                           : reviewedLecturer.confirmed
                             ? `Teacher confirmed (${reviewedLecturer.confirmedAt || "Signed off"}) — Ready for Admin review`
+                            : reviewedLecturer.approvalStatus === "Revision requested"
+                              ? "Revision requested by lecturer"
                             : "Awaiting teacher confirmation"}
                       </div>
                     </div>
@@ -6027,10 +6147,20 @@ function AdminPortal({
                           type="button"
                           className="spreadsheet-btn"
                           onClick={() => {
+                            const reason = window.prompt(
+                              "Why does this timetable need revision?",
+                            )?.trim();
+                            if (!reason) return;
+                            const now = new Date().toISOString();
                             setFaculty((prev) =>
                               prev.map((item) =>
                                 item.id === reviewedLecturer.id
-                                  ? { ...item, confirmed: false, confirmedAt: null }
+                                  ? requestTimetableRevision(
+                                      item,
+                                      "Admin",
+                                      reason,
+                                      now,
+                                    )
                                   : item,
                               ),
                             );
@@ -6046,23 +6176,20 @@ function AdminPortal({
                       <button
                         type="button"
                         className="spreadsheet-btn spreadsheet-btn--primary"
+                        disabled={!reviewedLecturer.confirmed && !reviewedLecturer.adminApproved}
                         onClick={() => {
-                          const nowLabel = new Date().toLocaleDateString(undefined, {
-                            month: "short",
-                            day: "numeric",
-                          });
+                          const now = new Date().toISOString();
                           setFaculty((prev) =>
                             prev.map((item) =>
                               item.id === reviewedLecturer.id
                                 ? item.adminApproved
-                                  ? { ...item, adminApproved: false, adminApprovedAt: null }
-                                  : {
+                                  ? {
                                       ...item,
-                                      confirmed: true,
-                                      confirmedAt: item.confirmedAt || "Admin sign-off",
-                                      adminApproved: true,
-                                      adminApprovedAt: nowLabel,
+                                      adminApproved: false,
+                                      adminApprovedAt: null,
+                                      approvalStatus: "Lecturer confirmed",
                                     }
+                                  : approveTimetable(item, "Admin", now)
                                 : item,
                             ),
                           );
@@ -6074,7 +6201,11 @@ function AdminPortal({
                           );
                         }}
                       >
-                        {reviewedLecturer.adminApproved ? "Revoke Approval" : "Approve Timetable"}
+                        {reviewedLecturer.adminApproved
+                          ? "Revoke Approval"
+                          : reviewedLecturer.confirmed
+                            ? "Approve Timetable"
+                            : "Awaiting Confirmation"}
                       </button>
                     </div>
                   </div>
@@ -6095,7 +6226,13 @@ function AdminPortal({
                       ? programmeTimetableTitle
                       : viewMode === "lecturer"
                         ? `Faculty Timetable: ${selectedLecturerMember?.name ?? "Select a lecturer"}`
-                        : `Classroom Occupancy: ${selectedRoom}`}
+                        : viewMode === "classroom"
+                          ? `Classroom Occupancy: ${selectedRoom}`
+                          : viewMode === "course"
+                            ? `Course Timetable: ${selectedCourseCode || "Select a course"}`
+                            : viewMode === "group"
+                              ? `Student Group Timetable: ${selectedStudentGroup}`
+                              : `Elective Track Timetable: ${selectedAdminElective}`}
                   </strong>
                   <span>
                     {currentSemester} · {academicYear} Academic Year · {timeSlots.length} Daily
@@ -6107,9 +6244,12 @@ function AdminPortal({
                 </div>
               </div>
 
-              {viewMode === "lecturer" && !selectedLecturerMember ? (
+              {(viewMode === "lecturer" && !selectedLecturerMember) ||
+              (viewMode === "course" && !selectedCourseCode) ? (
                 <p className="teacher-empty-state" role="status">
-                  Choose an individual lecturer above to view their timetable.
+                  {viewMode === "lecturer"
+                    ? "Choose an individual lecturer above to view their timetable."
+                    : "Choose a course above to view its timetable."}
                 </p>
               ) : (
                 <WeeklyTimetableGrid
@@ -6197,7 +6337,7 @@ function AdminPortal({
                 [
                   "In session",
                   inUseRoomCount.toString(),
-                  `${currentRoomOccupancyPercent}% of operational rooms occupied now`,
+                  `${currentRoomOccupancyPercent}% of operational rooms in a scheduled session`,
                 ],
                 [
                   "Maintenance",
@@ -7612,6 +7752,8 @@ function AdminPortal({
         courses={courses}
         academicProgrammes={academicProgrammes}
         setAcademicProgrammes={setAcademicProgrammes}
+        studentPopulationRecords={studentPopulationRecords}
+        setStudentPopulationRecords={setStudentPopulationRecords}
         rooms={rooms}
         faculty={faculty}
         electiveTracks={safeElectiveTracks}
@@ -7701,6 +7843,7 @@ function TeacherPortal({
   const [teacherNewRoom, setTeacherNewRoom] = useState("");
   const [teacherOnlineMeeting, setTeacherOnlineMeeting] = useState(false);
   const [teacherRescheduleError, setTeacherRescheduleError] = useState<string | null>(null);
+  const [teacherRevisionReason, setTeacherRevisionReason] = useState("");
   const timeSlots = getActiveTimeSlots();
 
   const matchedFaculty = useMemo(() => {
@@ -7926,17 +8069,41 @@ function TeacherPortal({
 
   // Toggle timetable confirmation sign-off
   const handleToggleConfirm = () => {
+    const now = new Date().toISOString();
     setFaculty((prev) =>
       prev.map((f) =>
         f.id === currentFaculty.id
-          ? {
-              ...f,
-              confirmed: !f.confirmed,
-              confirmedAt: !f.confirmed ? "Confirmed today" : null,
-            }
+          ? f.confirmed
+            ? {
+                ...f,
+                confirmed: false,
+                confirmedAt: null,
+                adminApproved: false,
+                adminApprovedAt: null,
+                approvalStatus: "Awaiting lecturer confirmation",
+              }
+            : markLecturerConfirmed(f, teacherEmail, now)
           : f,
       ),
     );
+  };
+
+  const handleRequestRevision = () => {
+    const reason = teacherRevisionReason.trim();
+    if (!reason) {
+      showAppNotification("Enter a reason for the timetable revision.", "error");
+      return;
+    }
+    const now = new Date().toISOString();
+    setFaculty((previous) =>
+      previous.map((member) =>
+        member.id === currentFaculty.id
+          ? requestTimetableRevision(member, teacherEmail, reason, now)
+          : member,
+      ),
+    );
+    setTeacherRevisionReason("");
+    showAppNotification("Revision request sent to the Admin.", "success");
   };
 
   const handleToggleSaturdayOptIn = (saturdayOptIn: boolean) => {
@@ -8057,6 +8224,8 @@ function TeacherPortal({
                       ? `✓ Your ${safeTeacherSemester} schedule is Approved by Admin`
                       : currentFaculty.confirmed
                         ? `✓ Confirmed — awaiting Admin review & approval`
+                        : currentFaculty.approvalStatus === "Revision requested"
+                          ? "Revision requested — update your timetable review"
                         : `Please review and confirm your ${safeTeacherSemester} schedule`}
                 </h3>
                 <p style={{ margin: "2px 0 0", fontSize: "12px", color: "#666" }}>
@@ -8066,21 +8235,41 @@ function TeacherPortal({
                       ? `Approved on ${currentFaculty.adminApprovedAt || "Verified"}. Finalized for ${safeTeacherSemester}.`
                       : currentFaculty.confirmed
                         ? `Signed off on ${currentFaculty.confirmedAt}. Visible to Admin for final approval.`
+                        : currentFaculty.approvalStatus === "Revision requested"
+                          ? "Your revision request is visible to the Admin."
                         : "Confirming locks your schedule and sends it to the Admin for review and approval."}
                 </p>
               </div>
               {matchedFaculty && (
-                <button
-                  className="primary-action"
-                  style={{
-                    background: currentFaculty.confirmed ? "#bbf7d0" : "#000",
-                    borderColor: currentFaculty.confirmed ? "#86efac" : "#000",
-                    color: currentFaculty.confirmed ? "#166534" : "#fff",
-                  }}
-                  onClick={handleToggleConfirm}
-                >
-                  {currentFaculty.confirmed ? "Update Sign-Off" : "Confirm My Timetable"}
-                </button>
+                <div style={{ display: "grid", gap: "8px", minWidth: "280px" }}>
+                  <textarea
+                    value={teacherRevisionReason}
+                    onChange={(event) => setTeacherRevisionReason(event.target.value)}
+                    placeholder="Reason for timetable revision (optional)"
+                    rows={2}
+                    style={{ padding: "8px", borderRadius: "8px", border: "1px solid #d4d4d8" }}
+                  />
+                  <div style={{ display: "flex", gap: "8px", justifyContent: "flex-end" }}>
+                    <button
+                      type="button"
+                      className="spreadsheet-btn"
+                      onClick={handleRequestRevision}
+                    >
+                      Request Revision
+                    </button>
+                    <button
+                      className="primary-action"
+                      style={{
+                        background: currentFaculty.confirmed ? "#bbf7d0" : "#000",
+                        borderColor: currentFaculty.confirmed ? "#86efac" : "#000",
+                        color: currentFaculty.confirmed ? "#166534" : "#fff",
+                      }}
+                      onClick={handleToggleConfirm}
+                    >
+                      {currentFaculty.confirmed ? "Update Sign-Off" : "Confirm My Timetable"}
+                    </button>
+                  </div>
+                </div>
               )}
             </div>
 
@@ -10074,6 +10263,8 @@ export default function App() {
     "ac_academic_programmes_v1",
     DEFAULT_ACADEMIC_PROGRAMME_RECORDS,
   );
+  const [studentPopulationRecords, setStudentPopulationRecords] =
+    usePersistentState<StudentPopulationRecord[]>("ac_student_population_records_v1", []);
   const [saturdayEnabled, setSaturdayEnabled] = usePersistentState<boolean>(
     "ac_saturday_enabled",
     false,
@@ -10116,6 +10307,24 @@ export default function App() {
   );
   const eventStateRef = useRef(events);
   eventStateRef.current = events;
+  const getEventApprovalSignature = (event: TimetableEvent) =>
+    JSON.stringify([
+      event.id,
+      event.code,
+      event.person,
+      event.room,
+      event.day,
+      event.start,
+      event.span,
+      event.onlineMeeting ?? false,
+      event.type,
+      event.group ?? "All",
+      event.major,
+      event.majors ?? [],
+      event.level,
+      event.levels ?? [],
+      event.cohort ?? "Both",
+    ]);
   const setEvents: TimetableEventsSetter = useCallback(
     (action) => {
       const currentEvents = eventStateRef.current;
@@ -10144,6 +10353,51 @@ export default function App() {
 
       eventStateRef.current = eventsWithAudiences;
       setStoredEvents(eventsWithAudiences);
+      const changedEventIds = new Set(
+        eventsWithAudiences
+          .filter((nextEvent) => {
+            const previousEvent = currentEvents.find((event) => event.id === nextEvent.id);
+            return (
+              !previousEvent ||
+              getEventApprovalSignature(previousEvent) !== getEventApprovalSignature(nextEvent)
+            );
+          })
+          .map((event) => event.id),
+      );
+      const removedEventIds = new Set(
+        currentEvents
+          .filter((event) => !eventsWithAudiences.some((nextEvent) => nextEvent.id === event.id))
+          .map((event) => event.id),
+      );
+      if (changedEventIds.size > 0 || removedEventIds.size > 0) {
+        const affectedEvents = [...currentEvents, ...eventsWithAudiences].filter(
+          (event) => changedEventIds.has(event.id) || removedEventIds.has(event.id),
+        );
+        const affectedLecturers = new Set(
+          affectedEvents.flatMap((event) =>
+            event.person
+              .split(/[;,]/)
+              .map((name) => name.trim())
+              .filter((name) => name && name.toLowerCase() !== "unassigned")
+              .map((name) => name.toLowerCase()),
+          ),
+        );
+        if (affectedLecturers.size > 0) {
+          const now = new Date().toISOString();
+          setFaculty((previous) =>
+            previous.map((member) =>
+              affectedLecturers.has(member.name.trim().toLowerCase())
+                ? invalidateTimetableApproval(
+                    member,
+                    "System",
+                    now,
+                    "A timetable session changed after confirmation.",
+                  )
+                : member,
+            ),
+          );
+        }
+      }
       return true;
     },
     [courses, electiveTracks, setStoredEvents],
@@ -10317,8 +10571,10 @@ export default function App() {
           const cloudCourses = Array.isArray(payload.courses) ? payload.courses : [];
           const cloudRooms = Array.isArray(payload.rooms) ? payload.rooms : [];
           const cloudTracks =
-            electiveTracksRef.current.length > 0
-              ? electiveTracksRef.current
+            Array.isArray(payload.settings?.electiveTracks)
+              ? payload.settings.electiveTracks
+              : electiveTracksRef.current.length > 0
+                ? electiveTracksRef.current
               : initialElectiveTracks;
           const cloudTimingTemplate = payload.settings?.timingTemplate
             ? sanitizeTimingConfig(payload.settings.timingTemplate)
@@ -10402,6 +10658,15 @@ export default function App() {
           }
           if (Array.isArray(payload.settings.academicProgrammes)) {
             setAcademicProgrammes(payload.settings.academicProgrammes);
+          }
+          if (Array.isArray(payload.settings.studentPopulationRecords)) {
+            setStudentPopulationRecords(payload.settings.studentPopulationRecords);
+          }
+          if (Array.isArray(payload.settings.electiveTracks)) {
+            setElectiveTracks(payload.settings.electiveTracks);
+          }
+          if (Array.isArray(payload.settings.trackElectiveCourses)) {
+            setTrackElectiveCourses(payload.settings.trackElectiveCourses);
           }
           if (payload.settings.timingTemplate) {
             setTimingTemplate(sanitizeTimingConfig(payload.settings.timingTemplate));
@@ -10513,6 +10778,9 @@ export default function App() {
       uploadedSpreadsheets,
       timingTemplate,
       academicProgrammes,
+      electiveTracks,
+      trackElectiveCourses,
+      studentPopulationRecords,
     };
     if (
       !cloudHydratedRef.current ||
@@ -10535,6 +10803,9 @@ export default function App() {
     uploadedSpreadsheets,
     timingTemplate,
     academicProgrammes,
+    electiveTracks,
+    trackElectiveCourses,
+    studentPopulationRecords,
     cloudRetryVersion,
     cloudStatus,
     portal,
@@ -10657,6 +10928,8 @@ export default function App() {
         setEvents={setEvents}
         academicProgrammes={academicProgrammes}
         setAcademicProgrammes={setAcademicProgrammes}
+        studentPopulationRecords={studentPopulationRecords}
+        setStudentPopulationRecords={setStudentPopulationRecords}
         faculty={faculty}
         setFaculty={setFaculty}
         rooms={rooms}

@@ -15,11 +15,11 @@ import {
   inferCourseLevel,
   parseCoursesFromSpreadsheetRows,
   parseLecturersFromSpreadsheetRows,
-  parseSessionSplit,
   formatUnavailabilityString,
 } from "../lib/csvSpreadsheetUtils";
 import type { AcademicProgrammeRecord } from "../lib/academicProgrammes";
 import { getCourseLevels, getCourseMajorCodes } from "../lib/courseProgrammes";
+import { deriveSessionDistribution } from "../lib/sessionDistribution";
 
 interface CourseSpreadsheetManagerProps {
   courses: CourseData[];
@@ -513,6 +513,21 @@ export default function CourseSpreadsheetManager({
   const [editingLecturerId, setEditingLecturerId] = useState<string | null>(null);
   const [deleteConfirmation, setDeleteConfirmation] = useState<CourseData | null>(null);
   const [isImporting, setIsImporting] = useState(false);
+  const [pendingImport, setPendingImport] = useState<
+    | {
+        kind: "courses";
+        fileName: string;
+        rows: string[][];
+        result: ReturnType<typeof parseCoursesFromSpreadsheetRows>;
+      }
+    | {
+        kind: "lecturers";
+        fileName: string;
+        rows: string[][];
+        result: ReturnType<typeof parseLecturersFromSpreadsheetRows>;
+      }
+    | null
+  >(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const lecturerFileInputRef = useRef<HTMLInputElement>(null);
 
@@ -534,9 +549,11 @@ export default function CourseSpreadsheetManager({
     labHours: 0,
     sessionSplit: "3",
     totalScheduledPeriods: 3,
-    credits: 3,
+    credits: 0,
     faculty: facultyMembers[0]?.name || "Unassigned",
-    enrollment: 45,
+    roomRequirement: "",
+    groupLecturers: {},
+    enrollment: 0,
     scheduled: true,
     notes: "",
   });
@@ -684,7 +701,7 @@ export default function CourseSpreadsheetManager({
   const handleCellChange = (
     code: string,
     field: keyof CourseData,
-    value: string | number | boolean | string[],
+    value: string | number | boolean | string[] | CourseData["groupLecturers"],
   ) => {
     setCourses((prev) =>
       prev.map((course) => {
@@ -699,14 +716,11 @@ export default function CourseSpreadsheetManager({
           }
           if (field === "lectureHours" || field === "labHours") {
             const total = Number(updated.lectureHours) + Number(updated.labHours);
-            updated.weeklySessionHours = parseSessionSplit(updated.sessionSplit || "", total);
-            updated.sessionSplit =
-              updated.sessionSplit && updated.sessionSplit !== "0"
-                ? updated.sessionSplit
-                : total === 4
-                  ? "2+2"
-                  : String(total);
-            updated.totalScheduledPeriods = total * Math.max(Number(updated.sections ?? 1), 1);
+            const distribution = deriveSessionDistribution(total);
+            updated.weeklySessionHours = distribution;
+            updated.sessionSplit = distribution.join("+");
+            updated.sections = 1;
+            updated.totalScheduledPeriods = total;
           }
           if (field === "sections") {
             const sec = Math.max(0, Number(value));
@@ -714,14 +728,6 @@ export default function CourseSpreadsheetManager({
             updated.sections = sec;
             updated.totalScheduledPeriods = perSec * sec;
             updated.requiresSplit = sec > 1 || updated.enrollment >= 60;
-          }
-          if (field === "sessionSplit") {
-            const splitStr = String(value);
-            updated.sessionSplit = splitStr;
-            updated.weeklySessionHours = parseSessionSplit(
-              splitStr,
-              Number(updated.lectureHours) + Number(updated.labHours),
-            );
           }
           return updated;
         }
@@ -800,23 +806,18 @@ export default function CourseSpreadsheetManager({
       return;
     }
 
-    const enrollment = Number(newRowDraft.enrollment ?? 45);
     const lectureHours = Number(newRowDraft.lectureHours ?? 3);
     const labHours = Number(newRowDraft.labHours ?? 0);
     const totalHours = lectureHours + labHours;
-    const sections = Number(newRowDraft.sections ?? (enrollment >= 60 ? 2 : 1));
+    const sections = 1;
     const levels = getCourseLevels({
       level: newRowDraft.level,
       levels: newRowDraft.levels,
     }).filter((level): level is AcademicLevel =>
       ACADEMIC_LEVEL_OPTIONS.includes(level as AcademicLevel),
     );
-    const sessionSplit =
-      newRowDraft.sessionSplit?.trim() || (totalHours === 4 ? "2+2" : String(totalHours));
-    const totalScheduledPeriods =
-      newRowDraft.totalScheduledPeriods !== undefined
-        ? Number(newRowDraft.totalScheduledPeriods)
-        : totalHours * Math.max(sections, 0);
+    const sessionSplit = deriveSessionDistribution(totalHours).join("+");
+    const totalScheduledPeriods = totalHours;
 
     const newCourse: CourseData = {
       code,
@@ -835,14 +836,16 @@ export default function CourseSpreadsheetManager({
       totalScheduledPeriods,
       scheduled: newRowDraft.scheduled ?? totalHours > 0,
       notes: newRowDraft.notes?.trim() || "",
-      credits: Number(newRowDraft.credits ?? 3),
+      credits: 0,
       lectureHours,
       labHours,
-      weeklySessionHours: parseSessionSplit(sessionSplit, totalHours),
-      enrollment,
+      weeklySessionHours: deriveSessionDistribution(totalHours),
+      enrollment: 0,
       faculty: newRowDraft.faculty?.trim() || "Unassigned",
-      requiresSplit: enrollment >= 60 || sections > 1,
-      groupAllocation: enrollment >= 60 || sections > 1 ? "Group A + Group B" : undefined,
+      roomRequirement: newRowDraft.roomRequirement?.trim() || undefined,
+      groupLecturers: newRowDraft.groupLecturers,
+      requiresSplit: false,
+      groupAllocation: undefined,
       examPaperStatus: "Draft",
     };
 
@@ -865,9 +868,11 @@ export default function CourseSpreadsheetManager({
       labHours: 0,
       sessionSplit: "3",
       totalScheduledPeriods: 3,
-      credits: 3,
+      credits: 0,
       faculty: facultyMembers[0]?.name || "Unassigned",
-      enrollment: 45,
+      roomRequirement: "",
+      groupLecturers: {},
+      enrollment: 0,
       scheduled: true,
       notes: "",
     });
@@ -1014,6 +1019,9 @@ export default function CourseSpreadsheetManager({
         "Credits",
         "Students",
         "Teachers",
+        "Room Requirement",
+        "Group A Lecturers",
+        "Group B Lecturers",
       ],
       [
         [
@@ -1057,6 +1065,9 @@ export default function CourseSpreadsheetManager({
         "Credits",
         "Students",
         "Teachers",
+        "Room Requirement",
+        "Group A Lecturers",
+        "Group B Lecturers",
       ],
       courses.map((c) => {
         const perSec = c.lectureHours + c.labHours;
@@ -1072,10 +1083,13 @@ export default function CourseSpreadsheetManager({
           c.programmes || "",
           c.sections ?? (c.requiresSplit ? 2 : 1),
           perSec,
-          c.sessionSplit || (perSec === 4 ? "2+2" : String(perSec)),
+          deriveSessionDistribution(perSec).join("+"),
           c.credits,
           c.enrollment,
           c.faculty,
+          c.roomRequirement || "",
+          c.groupLecturers?.["Group A"]?.join("; ") || "",
+          c.groupLecturers?.["Group B"]?.join("; ") || "",
         ];
       }),
     );
@@ -1103,30 +1117,12 @@ export default function CourseSpreadsheetManager({
         setFacultyMembers
       ) {
         const facResult = parseLecturersFromSpreadsheetRows(rows, facultyMembers);
-        setFacultyMembers(facResult.mergedFaculty);
-        onNotify(
-          `Lecturers imported! ${facResult.addedCount} added, ${facResult.updatedCount} updated (total ${facResult.mergedFaculty.length}).`,
-          "success",
-        );
+        setPendingImport({ kind: "lecturers", fileName: file.name, rows, result: facResult });
         return;
       }
 
       const result = parseCoursesFromSpreadsheetRows(rows, courses);
-      setCourses(result.mergedCourses);
-
-      if (setFacultyMembers && result.extractedLecturers.length > 0) {
-        const facRows = [
-          ["Teacher Name", "Department"],
-          ...result.extractedLecturers.map((l) => [l.name, l.department]),
-        ];
-        const facResult = parseLecturersFromSpreadsheetRows(facRows, facultyMembers);
-        setFacultyMembers(facResult.mergedFaculty);
-      }
-
-      onNotify(
-        `Spreadsheet imported! ${result.importedCount} courses added, ${result.updatedCount} updated. Saved to storage.`,
-        "success",
-      );
+      setPendingImport({ kind: "courses", fileName: file.name, rows, result });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       onNotify(`Spreadsheet import failed: ${msg}`, "error");
@@ -1134,6 +1130,39 @@ export default function CourseSpreadsheetManager({
       setIsImporting(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
+  };
+
+  const confirmPendingImport = () => {
+    if (!pendingImport) return;
+    if (pendingImport.kind === "lecturers") {
+      if (!setFacultyMembers) {
+        onNotify("Lecturer storage handler is not connected.", "error");
+        return;
+      }
+      setFacultyMembers(pendingImport.result.mergedFaculty);
+      onNotify(
+        `Lecturers imported: ${pendingImport.result.addedCount} added, ${pendingImport.result.updatedCount} updated.`,
+        "success",
+      );
+    } else {
+      setCourses(pendingImport.result.mergedCourses);
+      if (setFacultyMembers && pendingImport.result.extractedLecturers.length > 0) {
+        const lecturerRows = [
+          ["Teacher Name", "Department"],
+          ...pendingImport.result.extractedLecturers.map((lecturer) => [
+            lecturer.name,
+            lecturer.department,
+          ]),
+        ];
+        const lecturerResult = parseLecturersFromSpreadsheetRows(lecturerRows, facultyMembers);
+        setFacultyMembers(lecturerResult.mergedFaculty);
+      }
+      onNotify(
+        `Courses imported: ${pendingImport.result.importedCount} added, ${pendingImport.result.updatedCount} updated.`,
+        "success",
+      );
+    }
+    setPendingImport(null);
   };
 
   return (
@@ -1455,6 +1484,49 @@ export default function CourseSpreadsheetManager({
                     }
                   />
                 </div>
+                <div className="course-audience-field">
+                  <label>Group A Lecturers (optional)</label>
+                  <FacultySearchPicker
+                    selectedNames={newRowDraft.groupLecturers?.["Group A"] ?? []}
+                    facultyMembers={facultyMembers}
+                    onChange={(names) =>
+                      setNewRowDraft((p) => ({
+                        ...p,
+                        groupLecturers: {
+                          ...p.groupLecturers,
+                          "Group A": names,
+                        },
+                      }))
+                    }
+                  />
+                </div>
+                <div className="course-audience-field">
+                  <label>Group B Lecturers (optional)</label>
+                  <FacultySearchPicker
+                    selectedNames={newRowDraft.groupLecturers?.["Group B"] ?? []}
+                    facultyMembers={facultyMembers}
+                    onChange={(names) =>
+                      setNewRowDraft((p) => ({
+                        ...p,
+                        groupLecturers: {
+                          ...p.groupLecturers,
+                          "Group B": names,
+                        },
+                      }))
+                    }
+                  />
+                </div>
+                <div>
+                  <label>Classroom Requirement</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Computing, Robotics, or leave blank"
+                    value={newRowDraft.roomRequirement ?? ""}
+                    onChange={(e) =>
+                      setNewRowDraft((p) => ({ ...p, roomRequirement: e.target.value }))
+                    }
+                  />
+                </div>
                 <div className="course-audience-field course-audience-field--wide">
                   <label>Majors taking this course</label>
                   <CourseMajorSelector
@@ -1479,73 +1551,30 @@ export default function CourseSpreadsheetManager({
                   />
                 </div>
                 <div>
-                  <label>Periods / Week (per Sec)</label>
+                  <label>Teaching Periods per Week</label>
                   <input
                     type="number"
-                    min={0}
+                    min={1}
                     max={9}
-                    value={newRowDraft.lectureHours ?? 3}
+                    value={
+                      Number(newRowDraft.lectureHours ?? 3) + Number(newRowDraft.labHours ?? 0)
+                    }
                     onChange={(e) => {
-                      const perSec = Number(e.target.value);
-                      const sec = Number(newRowDraft.sections ?? 1);
+                      const periods = Number(e.target.value);
                       setNewRowDraft((p) => ({
                         ...p,
-                        lectureHours: perSec,
-                        sessionSplit: perSec === 4 ? "2+2" : String(perSec),
-                        totalScheduledPeriods: sec * perSec,
+                        lectureHours: periods,
+                        labHours: 0,
+                        sessionSplit: deriveSessionDistribution(periods).join("+"),
+                        totalScheduledPeriods: periods,
                       }));
                     }}
                   />
                 </div>
-                <div>
-                  <label>Session Split</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. 2+2 or 3"
-                    value={newRowDraft.sessionSplit ?? "3"}
-                    onChange={(e) =>
-                      setNewRowDraft((p) => ({ ...p, sessionSplit: e.target.value }))
-                    }
-                  />
-                </div>
-                <div>
-                  <label>Total Scheduled Periods</label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={30}
-                    value={newRowDraft.totalScheduledPeriods ?? 3}
-                    onChange={(e) =>
-                      setNewRowDraft((p) => ({
-                        ...p,
-                        totalScheduledPeriods: Number(e.target.value),
-                      }))
-                    }
-                  />
-                </div>
-                <div>
-                  <label>Credits</label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={12}
-                    value={newRowDraft.credits ?? 3}
-                    onChange={(e) =>
-                      setNewRowDraft((p) => ({ ...p, credits: Number(e.target.value) }))
-                    }
-                  />
-                </div>
-                <div>
-                  <label>Expected Enrollment</label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={newRowDraft.enrollment ?? 45}
-                    onChange={(e) =>
-                      setNewRowDraft((p) => ({ ...p, enrollment: Number(e.target.value) }))
-                    }
-                  />
-                </div>
+                <p className="auto-gen-room-capacity-note">
+                  Session lengths, enrollment, and Group A/B assignments are calculated
+                  automatically from teaching periods and the selected term populations.
+                </p>
                 <div>
                   <label>Scheduled</label>
                   <select
@@ -1595,7 +1624,7 @@ export default function CourseSpreadsheetManager({
                 const isEditing = editingRowKey === c.code;
                 const levels = getCourseLevels(c);
                 const perSec = c.lectureHours + c.labHours;
-                const splitStr = c.sessionSplit || (perSec === 4 ? "2+2" : String(perSec));
+                const splitStr = deriveSessionDistribution(perSec).join("+");
 
                 return (
                   <article
@@ -1620,8 +1649,7 @@ export default function CourseSpreadsheetManager({
                           <span className="course-pill">
                             {perSec}h/wk ({splitStr})
                           </span>
-                          <span className="course-pill">{c.enrollment} students</span>
-                          <span className="course-pill">{c.credits} cr</span>
+                          <span className="course-pill">Enrollment from population</span>
                         </div>
                         <h4 className="course-list-card__title">{c.title}</h4>
                         <div className="course-list-card__meta">
@@ -1715,6 +1743,42 @@ export default function CourseSpreadsheetManager({
                             }
                           />
                         </div>
+                        <div className="course-audience-field">
+                          <span>Group A Lecturers</span>
+                          <FacultySearchPicker
+                            selectedNames={c.groupLecturers?.["Group A"] ?? []}
+                            facultyMembers={facultyMembers}
+                            onChange={(names) =>
+                              handleCellChange(c.code, "groupLecturers", {
+                                ...c.groupLecturers,
+                                "Group A": names,
+                              })
+                            }
+                          />
+                        </div>
+                        <div className="course-audience-field">
+                          <span>Group B Lecturers</span>
+                          <FacultySearchPicker
+                            selectedNames={c.groupLecturers?.["Group B"] ?? []}
+                            facultyMembers={facultyMembers}
+                            onChange={(names) =>
+                              handleCellChange(c.code, "groupLecturers", {
+                                ...c.groupLecturers,
+                                "Group B": names,
+                              })
+                            }
+                          />
+                        </div>
+                        <label>
+                          <span>Classroom Requirement</span>
+                          <input
+                            type="text"
+                            value={c.roomRequirement ?? ""}
+                            onChange={(e) =>
+                              handleCellChange(c.code, "roomRequirement", e.target.value)
+                            }
+                          />
+                        </label>
                         <label>
                           <span>Department</span>
                           <select
@@ -1771,44 +1835,17 @@ export default function CourseSpreadsheetManager({
                           />
                         </div>
                         <label>
-                          <span>Periods / Week</span>
-                          <input
-                            type="number"
-                            min={0}
-                            value={perSec}
-                            onChange={(e) =>
-                              handleCellChange(c.code, "lectureHours", Number(e.target.value))
-                            }
-                          />
-                        </label>
-                        <label>
-                          <span>Session Split</span>
-                          <input
-                            type="text"
-                            value={splitStr}
-                            onChange={(e) =>
-                              handleCellChange(c.code, "sessionSplit", e.target.value)
-                            }
-                          />
-                        </label>
-                        <label>
-                          <span>Credits</span>
-                          <input
-                            type="number"
-                            value={c.credits}
-                            onChange={(e) =>
-                              handleCellChange(c.code, "credits", Number(e.target.value))
-                            }
-                          />
-                        </label>
-                        <label>
-                          <span>Students Taking Course</span>
+                          <span>Teaching Periods per Week</span>
                           <input
                             type="number"
                             min={1}
-                            value={c.enrollment}
+                            value={perSec}
                             onChange={(e) =>
-                              handleCellChange(c.code, "enrollment", Number(e.target.value))
+                              handleCellChange(
+                                c.code,
+                                "lectureHours",
+                                Math.max(0, Number(e.target.value) - c.labHours),
+                              )
                             }
                           />
                         </label>
@@ -2010,6 +2047,91 @@ export default function CourseSpreadsheetManager({
                               Unavailable: {unavailStr}
                             </span>
                           )}
+                          {pendingImport &&
+                            createPortal(
+                              <div
+                                role="dialog"
+                                aria-modal="true"
+                                aria-label="Spreadsheet import preview"
+                                style={{
+                                  position: "fixed",
+                                  inset: 0,
+                                  zIndex: 1000,
+                                  background: "rgba(15,23,42,.55)",
+                                  display: "grid",
+                                  placeItems: "center",
+                                  padding: "20px",
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    width: "min(920px, 100%)",
+                                    maxHeight: "80vh",
+                                    overflow: "auto",
+                                    background: "#fff",
+                                    borderRadius: "14px",
+                                    padding: "20px",
+                                    boxShadow: "0 24px 60px rgba(15,23,42,.25)",
+                                  }}
+                                >
+                                  <h3 style={{ marginTop: 0 }}>Preview spreadsheet import</h3>
+                                  <p style={{ color: "#475569", fontSize: "13px" }}>
+                                    {pendingImport.fileName}:{" "}
+                                    {pendingImport.kind === "courses"
+                                      ? `${pendingImport.result.importedCount} new courses and ${pendingImport.result.updatedCount} updates`
+                                      : `${pendingImport.result.addedCount} new lecturers and ${pendingImport.result.updatedCount} updates`}
+                                    . Existing records are updated only after you confirm.
+                                  </p>
+                                  <div style={{ overflowX: "auto", border: "1px solid #e2e8f0", borderRadius: "8px" }}>
+                                    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "12px" }}>
+                                      <tbody>
+                                        {pendingImport.rows.slice(0, 6).map((row, rowIndex) => (
+                                          <tr key={`${row.join("-")}-${rowIndex}`}>
+                                            {row.slice(0, 10).map((cell, cellIndex) => (
+                                              <td
+                                                key={`${cell}-${cellIndex}`}
+                                                style={{
+                                                  padding: "8px",
+                                                  borderBottom: "1px solid #e2e8f0",
+                                                  fontWeight: rowIndex === 0 ? 700 : 400,
+                                                  whiteSpace: "nowrap",
+                                                }}
+                                              >
+                                                {cell || "-"}
+                                              </td>
+                                            ))}
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                  <div
+                                    style={{
+                                      display: "flex",
+                                      justifyContent: "flex-end",
+                                      gap: "8px",
+                                      marginTop: "16px",
+                                    }}
+                                  >
+                                    <button
+                                      type="button"
+                                      className="spreadsheet-btn"
+                                      onClick={() => setPendingImport(null)}
+                                    >
+                                      Cancel
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="spreadsheet-btn spreadsheet-btn--primary"
+                                      onClick={confirmPendingImport}
+                                    >
+                                      Confirm Import
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>,
+                              document.body,
+                            )}
                         </div>
                         <div className="course-list-card__meta">
                           <span>

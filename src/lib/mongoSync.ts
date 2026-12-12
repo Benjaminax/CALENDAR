@@ -1,5 +1,12 @@
-import type { CourseData, FacultyMember, RoomFacility, TimetableEvent } from "../App";
+import type {
+  CourseData,
+  ElectiveTrack,
+  FacultyMember,
+  RoomFacility,
+  TimetableEvent,
+} from "../App";
 import type { AcademicProgrammeRecord } from "./academicProgrammes";
+import type { StudentPopulationRecord } from "./academicPopulations";
 import type { TimingTemplateConfig } from "./timingTemplate";
 
 export type CloudCollection = "courses" | "faculty" | "rooms" | "events" | "settings";
@@ -34,6 +41,9 @@ export interface CloudWorkspacePayload {
     uploadedSpreadsheets?: UploadedSpreadsheetsState;
     timingTemplate?: TimingTemplateConfig;
     academicProgrammes?: AcademicProgrammeRecord[];
+    electiveTracks?: ElectiveTrack[];
+    trackElectiveCourses?: CourseData[];
+    studentPopulationRecords?: StudentPopulationRecord[];
   } | null;
   revisions?: Partial<Record<CloudCollection, number>>;
 }

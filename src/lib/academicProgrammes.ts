@@ -116,6 +116,9 @@ export interface AcademicProgrammeRecord {
   degreeType: ProgrammeDegreeType;
   levels: AcademicLevel[];
   studentCounts: Record<AcademicLevel, number>;
+  structureMode?: "Repeat" | "Progressive";
+  startingLevel?: AcademicLevel;
+  levelCourseCodes?: Partial<Record<AcademicLevel, string[]>>;
 }
 
 const historicalStudentCounts: Record<string, Record<AcademicLevel, number>> = {
@@ -148,4 +151,7 @@ export const DEFAULT_ACADEMIC_PROGRAMME_RECORDS: AcademicProgrammeRecord[] =
         : "BSC",
     levels: ["100", "200", "300", "400"],
     studentCounts: historicalStudentCounts[programme.code],
+    structureMode: "Progressive",
+    startingLevel: "100",
+    levelCourseCodes: {},
   }));

@@ -11,14 +11,26 @@ import type {
   ElectiveTrack,
   TimetableEventsSetter,
 } from "../App";
-import { inferCourseLevel, parseSessionSplit } from "../lib/csvSpreadsheetUtils";
+import { inferCourseLevel } from "../lib/csvSpreadsheetUtils";
 import type {
   AcademicProgrammeRecord,
   ProgrammeDegreeType,
 } from "../lib/academicProgrammes";
+import {
+  hasElectiveTrackPopulation,
+  hasProgrammeLevelPopulation,
+  getElectiveTrackPopulation,
+  getProgrammeLevelPopulation,
+  setElectiveTrackPopulation,
+  setProgrammeLevelPopulation,
+  type StudentPopulationRecord,
+} from "../lib/academicPopulations";
+import { partitionMajorEnrollments } from "../lib/majorGrouping";
+import { deriveSessionDistribution } from "../lib/sessionDistribution";
 import { getCourseLevels as getCourseLevelsFromData, getCourseMajorCodes } from "../lib/courseProgrammes";
 import { getActiveTimingGrid } from "../lib/timingTemplate";
 import { eventsConflictForStudent, getElectiveTracksForEvent } from "../lib/timetableConflicts";
+import { isRoomCompatibleWithCourse } from "../lib/roomAvailability";
 import {
   findSharedCohortEvent,
   preserveEventsOutsideReplacementScope,
@@ -37,6 +49,8 @@ interface TimetableAutoGeneratorModalProps {
   academicYear: string;
   academicProgrammes: AcademicProgrammeRecord[];
   setAcademicProgrammes: React.Dispatch<React.SetStateAction<AcademicProgrammeRecord[]>>;
+  studentPopulationRecords: StudentPopulationRecord[];
+  setStudentPopulationRecords: React.Dispatch<React.SetStateAction<StudentPopulationRecord[]>>;
   cohortOneEnabled?: boolean;
   cohortTwoEnabled?: boolean;
   onNotify: (message: string, type: "success" | "error" | "info") => void;
@@ -55,6 +69,8 @@ export default function TimetableAutoGeneratorModal({
   academicYear,
   academicProgrammes,
   setAcademicProgrammes,
+  studentPopulationRecords,
+  setStudentPopulationRecords,
   cohortOneEnabled = true,
   cohortTwoEnabled = true,
   onNotify,
@@ -65,6 +81,9 @@ export default function TimetableAutoGeneratorModal({
   const [includeSaturdays, setIncludeSaturdays] = useState(false);
   const [populationLevel, setPopulationLevel] = useState<AcademicLevel>("100");
   const [populationDrafts, setPopulationDrafts] = useState<Record<string, string>>({});
+  const [electivePopulationDrafts, setElectivePopulationDrafts] = useState<
+    Record<string, string>
+  >({});
   const [editingMajorCode, setEditingMajorCode] = useState<string | null>(null);
   const [majorDraft, setMajorDraft] = useState<{
     code: string;
@@ -72,9 +91,12 @@ export default function TimetableAutoGeneratorModal({
     degreeType: ProgrammeDegreeType;
     department: string;
     levels: AcademicLevel[];
+    structureMode: "Repeat" | "Progressive";
+    startingLevel: AcademicLevel;
   } | null>(null);
+  const activeSemesterNum: 1 | 2 = currentSemester === "Semester 1" ? 1 : 2;
 
-  // Capacity limit used to decide whether shared-level courses must be split by level.
+  // Capacity limit used to decide when major-preserving Group A/B placement is required.
   const largestLectureRoomCap = Math.max(
     45,
     ...rooms.filter((r) => r.status !== "Maintenance" && r.type !== "Hall").map((r) => r.capacity),
@@ -123,6 +145,8 @@ export default function TimetableAutoGeneratorModal({
       degreeType: "BSC",
       department: "",
       levels: ["100"],
+      structureMode: "Progressive",
+      startingLevel: "100",
     });
   };
 
@@ -134,6 +158,8 @@ export default function TimetableAutoGeneratorModal({
       degreeType: programme.degreeType,
       department: programme.department,
       levels: [...programme.levels],
+      structureMode: programme.structureMode ?? "Progressive",
+      startingLevel: programme.startingLevel ?? "100",
     });
   };
 
@@ -170,6 +196,9 @@ export default function TimetableAutoGeneratorModal({
       degreeType: majorDraft.degreeType,
       catalogueId: existing?.catalogueId ?? `${majorDraft.degreeType.toLowerCase()}-${slug}`,
       levels: majorDraft.levels,
+      structureMode: majorDraft.structureMode,
+      startingLevel: majorDraft.startingLevel,
+      levelCourseCodes: existing?.levelCourseCodes ?? {},
       studentCounts: existing?.studentCounts ?? {
         "100": 0,
         "200": 0,
@@ -190,28 +219,113 @@ export default function TimetableAutoGeneratorModal({
     onNotify(`${name} (${code}) saved.`, "success");
   };
 
-  const updateMajorPopulation = (code: string, level: AcademicLevel, value: number) => {
+  const deleteMajor = (programme: AcademicProgrammeRecord) => {
+    const referenced = courses.some((course) => {
+      const majorCodes = getCourseMajorCodes(course.programmes, course.universal);
+      return course.universal || majorCodes.includes("ALL") || majorCodes.includes(programme.code);
+    });
+    if (referenced) {
+      onNotify(
+        `Cannot delete ${programme.name} because courses are associated with it. Remove those associations first.`,
+        "error",
+      );
+      return;
+    }
+    if (!window.confirm(`Delete ${programme.name} (${programme.code})?`)) return;
     setAcademicProgrammes((previous) =>
-      previous.map((programme) =>
-        programme.code === code
-          ? {
-              ...programme,
-              studentCounts: {
-                ...programme.studentCounts,
-                [level]: Math.max(0, Math.floor(value)),
-              },
-            }
-          : programme,
+      previous.filter((item) => item.code !== programme.code),
+    );
+    onNotify(`${programme.name} (${programme.code}) deleted.`, "success");
+  };
+
+  const updateMajorPopulation = (code: string, level: AcademicLevel, value: number) => {
+    setStudentPopulationRecords((previous) =>
+      setProgrammeLevelPopulation(
+        previous,
+        academicYear,
+        activeSemesterNum,
+        code,
+        level,
+        value,
       ),
     );
+    if (
+      events.some(
+        (event) =>
+          event.semester === activeSemesterNum &&
+          (event.major === code || event.majors?.some((major) => major === code)) &&
+          (event.level === level || event.levels?.includes(level)),
+      )
+    ) {
+      onNotify(
+        "Population saved. Existing timetable sessions may need validation or regeneration.",
+        "info",
+      );
+    }
+  };
+
+  const updateTrackPopulation = (track: ElectiveTrack, value: number) => {
+    setStudentPopulationRecords((previous) =>
+      setElectiveTrackPopulation(
+        previous,
+        academicYear,
+        activeSemesterNum,
+        track.major,
+        track.name,
+        value,
+      ),
+    );
+    if (
+      events.some(
+        (event) =>
+          event.semester === activeSemesterNum && event.electiveTracks?.includes(track.name),
+      )
+    ) {
+      onNotify(
+        "Elective population saved. Existing timetable sessions may need validation or regeneration.",
+        "info",
+      );
+    }
   };
 
   if (!isOpen) return null;
+  const getMajorPopulation = (programme: AcademicProgrammeRecord, level: AcademicLevel) =>
+    getProgrammeLevelPopulation(
+      studentPopulationRecords,
+      academicYear,
+      activeSemesterNum,
+      programme.code,
+      level,
+      programme.studentCounts[level] ?? 0,
+    );
+  const getTrackPopulation = (track: ElectiveTrack) =>
+    getElectiveTrackPopulation(
+      studentPopulationRecords,
+      academicYear,
+      activeSemesterNum,
+      track.major,
+      track.name,
+    ) ?? 0;
   const populationProgrammes = academicProgrammes.filter((programme) =>
     programme.levels.includes(populationLevel),
   );
   const populationLevelTotal = populationProgrammes.reduce(
-    (total, programme) => total + (programme.studentCounts[populationLevel] ?? 0),
+    (total, programme) => total + getMajorPopulation(programme, populationLevel),
+    0,
+  );
+  const populationTracks = electiveTracks.filter((track) =>
+    (activeSemesterNum === 1 ? track.semester1 : track.semester2).length > 0,
+  );
+  const electivePopulationTotal = populationTracks.reduce(
+    (total, track) =>
+      total +
+      (getElectiveTrackPopulation(
+        studentPopulationRecords,
+        academicYear,
+        activeSemesterNum,
+        track.major,
+        track.name,
+      ) ?? 0),
     0,
   );
 
@@ -223,7 +337,6 @@ export default function TimetableAutoGeneratorModal({
     return levels.length > 0 ? levels : [inferCourseLevel(course.code)];
   };
 
-  const activeSemesterNum: 1 | 2 = currentSemester === "Semester 1" ? 1 : 2;
   const isCohort2SummerPhase = activeSemesterNum === 2 && cohortTwoEnabled && !cohortOneEnabled;
 
   // Filter courses by active semester and level:
@@ -364,6 +477,25 @@ export default function TimetableAutoGeneratorModal({
           return false;
         }
 
+        const exceedsTeachingLoad = facultyNames.some((facultyName) => {
+          const targetLecturer = faculty.find(
+            (member) => member.name.trim().toLowerCase() === facultyName.trim().toLowerCase(),
+          );
+          if (!targetLecturer || targetLecturer.loadHours <= 0) return false;
+          const assignedHours = allActive
+            .filter((event) =>
+              event.person
+                .split(/[;,]/)
+                .some(
+                  (name) =>
+                    name.trim().toLowerCase() === facultyName.trim().toLowerCase(),
+                ),
+            )
+            .reduce((total, event) => total + (event.span || 1), 0);
+          return assignedHours + span > targetLecturer.loadHours;
+        });
+        if (exceedsTeachingLoad) return false;
+
         const hasConflict = allActive.some((ev) => {
           if (ev.day !== day) return false;
           const evSpan = ev.span || 1;
@@ -441,6 +573,7 @@ export default function TimetableAutoGeneratorModal({
             .map((programme) => programme.code),
         ),
       ];
+      if (c.electiveMajor && !c.universal && !c.programmes?.trim()) return [c.electiveMajor];
       if (c.universal || !c.programmes?.trim()) return availableCodes;
       const majorCodes = [
         ...new Set(
@@ -454,36 +587,125 @@ export default function TimetableAutoGeneratorModal({
       return selected.length > 0 ? selected : [c.electiveMajor || "CS"];
     };
 
-    const getCourseSessionSpans = (course: CourseData): number[] => {
-      if (course.sessionSplit) {
-        const fallbackHours = course.lectureHours + course.labHours || 2;
-        const spans = parseSessionSplit(course.sessionSplit, fallbackHours);
-        if (spans.length > 0) return spans;
+    const getMajorCoursePopulation = (
+      course: CourseData,
+      major: Programme,
+      level: AcademicLevel,
+    ) => {
+      const trackNames = getCourseElectiveTracks(course, [major]);
+      const isElective =
+        course.isCore === false ||
+        trackNames.length > 0 ||
+        /\(Elective\)/i.test(course.title);
+      if (isElective) {
+        const matchingTracks = electiveTracks.filter(
+          (track) => track.major === major && trackNames.includes(track.name),
+        );
+        return matchingTracks.reduce((total, track) => total + getTrackPopulation(track), 0);
       }
-      if (course.weeklySessionHours?.length) return course.weeklySessionHours;
-      const totalHours = course.lectureHours + course.labHours;
-      return totalHours === 4 ? [2, 2] : [totalHours >= 3 ? 3 : totalHours || 2];
+
+      const programme = academicProgrammes.find(
+        (candidate) => candidate.code === major && candidate.levels.includes(level),
+      );
+      return programme ? getMajorPopulation(programme, level) : 0;
+    };
+
+    const getCourseEnrollment = (course: CourseData, majors: Programme[]) => {
+      const courseLevels = getCourseLevels(course);
+      const trackNames = getCourseElectiveTracks(course, majors);
+      const isElective =
+        course.isCore === false ||
+        trackNames.length > 0 ||
+        /\(Elective\)/i.test(course.title);
+      if (isElective) {
+        return majors.reduce(
+          (total, major) => total + getMajorCoursePopulation(course, major, courseLevels[0]),
+          0,
+        );
+      }
+      return courseLevels.reduce(
+        (total, level) =>
+          total +
+          majors.reduce(
+            (levelTotal, major) =>
+              levelTotal + getMajorCoursePopulation(course, major, level),
+            0,
+          ),
+        0,
+      );
+    };
+
+    const missingPopulationEntries = new Set<string>();
+    coursesToSchedule.forEach((course) => {
+      const levels = getCourseLevels(course);
+      const majors = parseCourseMajors(course);
+      const trackNames = getCourseElectiveTracks(course, majors);
+      const isElective =
+        course.isCore === false ||
+        trackNames.length > 0 ||
+        /\(Elective\)/i.test(course.title);
+
+      if (isElective) {
+        const matchingTracks = electiveTracks.filter(
+          (track) => majors.includes(track.major) && trackNames.includes(track.name),
+        );
+        if (matchingTracks.length === 0) {
+          missingPopulationEntries.add(`${course.code}: assign an elective track`);
+        }
+        matchingTracks.forEach((track) => {
+          if (
+            !hasElectiveTrackPopulation(
+              studentPopulationRecords,
+              academicYear,
+              activeSemesterNum,
+              track.major,
+              track.name,
+            )
+          ) {
+            missingPopulationEntries.add(`${track.name} (${track.major})`);
+          }
+        });
+        return;
+      }
+
+      levels.forEach((level) => {
+        majors.forEach((major) => {
+          const programme = academicProgrammes.find(
+            (candidate) => candidate.code === major && candidate.levels.includes(level),
+          );
+          if (
+            programme &&
+            !hasProgrammeLevelPopulation(
+              studentPopulationRecords,
+              academicYear,
+              activeSemesterNum,
+              major,
+              level,
+            )
+          ) {
+            missingPopulationEntries.add(`${major} Level ${level}`);
+          }
+        });
+      });
+    });
+    if (missingPopulationEntries.size > 0) {
+      const missing = [...missingPopulationEntries];
+      onNotify(
+        `Enter current-term student populations before generating: ${missing.slice(0, 5).join(", ")}${missing.length > 5 ? `, and ${missing.length - 5} more` : ""}.`,
+        "error",
+      );
+      return;
+    }
+
+    const getCourseSessionSpans = (course: CourseData): number[] => {
+      return deriveSessionDistribution(course.lectureHours + course.labHours);
     };
 
     let scheduledSessionCount = 0;
     let unscheduledSessions: { label: string; reason: "room" | "slot" }[] = [];
     const getCoursePressure = (course: CourseData) => {
-      const levels = getCourseLevels(course);
       const majors = parseCourseMajors(course);
-      const population = levels.reduce(
-        (total, level) =>
-          total +
-          majors.reduce(
-            (levelTotal, major) =>
-              levelTotal +
-              (academicProgrammes.find(
-                (programme) => programme.code === major && programme.levels.includes(level),
-              )?.studentCounts[level] ?? 0),
-            0,
-          ),
-        0,
-      );
-      const enrollment = course.enrollment && course.enrollment > 0 ? course.enrollment : population;
+      const enrollment = getCourseEnrollment(course, majors);
       const roomOptions = availableRooms.filter(
         (room) =>
           room.capacity >= enrollment &&
@@ -556,38 +778,18 @@ export default function TimetableAutoGeneratorModal({
         const courseLevels = getCourseLevels(course);
         const courseLevel = courseLevels[0];
         const targetMajors = parseCourseMajors(course);
-        const courseFacultyNames = course.faculty
+        const courseElectiveTracks = getCourseElectiveTracks(course, targetMajors);
+        const isCourseElective =
+          course.isCore === false ||
+          courseElectiveTracks.length > 0 ||
+          /\(Elective\)/i.test(course.title);
+        const defaultCourseFacultyNames = course.faculty
           .split(/[;,]/)
           .map((name) => name.trim())
           .filter((name) => name && name.toLowerCase() !== "unassigned");
-        if (courseFacultyNames.length === 0) courseFacultyNames.push("Unassigned");
+        if (defaultCourseFacultyNames.length === 0) defaultCourseFacultyNames.push("Unassigned");
 
-        const populationByLevel = courseLevels.map((level) =>
-          targetMajors.reduce((total, majorCode) => {
-            const programme = academicProgrammes.find(
-              (candidate) =>
-                candidate.code === majorCode && candidate.levels.includes(level),
-            );
-            return total + (programme?.studentCounts[level] ?? 0);
-          }, 0),
-        );
-        const populationTotal = populationByLevel.reduce((total, count) => total + count, 0);
-        const totalCourseStudents =
-          course.enrollment && course.enrollment > 0
-            ? course.enrollment
-            : populationTotal;
-        const getEnrollmentForLevels = (levels: AcademicLevel[]) => {
-          const levelPopulation = levels.reduce((total, level) => {
-            const index = courseLevels.indexOf(level);
-            return total + (populationByLevel[index] ?? 0);
-          }, 0);
-          if (populationTotal === 0) {
-            return Math.round((totalCourseStudents * levels.length) / courseLevels.length);
-          }
-          return course.enrollment && course.enrollment > 0
-            ? Math.round((totalCourseStudents * levelPopulation) / populationTotal)
-            : levelPopulation;
-        };
+        const totalCourseStudents = getCourseEnrollment(course, targetMajors);
         const hasRoomForEntireClass = availableRooms.some(
           (room) => room.capacity >= totalCourseStudents,
         );
@@ -601,23 +803,42 @@ export default function TimetableAutoGeneratorModal({
           estStudents: number;
         }[] = [];
         const wantsSplit = exceedsRoomCapacity;
+        const groupCapacity = Math.min(
+          maxClassCapacity,
+          ...availableRooms.map((room) => room.capacity),
+        );
+        let groupingFailure = false;
 
-        if (wantsSplit && courseLevels.length > 1) {
-          const groupALevels = courseLevels.slice(0, Math.ceil(courseLevels.length / 2));
-          const groupBLevels = courseLevels.slice(groupALevels.length);
-          const groupAStudents = getEnrollmentForLevels(groupALevels);
-          sectionUnits.push({
-            majors: targetMajors,
-            levels: groupALevels,
-            group: "Group A",
-            estStudents: groupAStudents,
+        if (wantsSplit) {
+          const majorEnrollments = targetMajors.map((major) => {
+            const students = isCourseElective
+              ? getMajorCoursePopulation(course, major, courseLevels[0])
+              : courseLevels.reduce(
+                  (total, level) => total + getMajorCoursePopulation(course, major, level),
+                  0,
+                );
+            return {
+              major,
+              students,
+            };
           });
-          sectionUnits.push({
-            majors: targetMajors,
-            levels: groupBLevels,
-            group: "Group B",
-            estStudents: getEnrollmentForLevels(groupBLevels),
-          });
+          const groups = partitionMajorEnrollments(majorEnrollments, groupCapacity);
+          if (groups) {
+            sectionUnits.push({
+              majors: groups.groupA.map((item) => item.major),
+              levels: courseLevels,
+              group: "Group A",
+              estStudents: groups.enrollmentA,
+            });
+            sectionUnits.push({
+              majors: groups.groupB.map((item) => item.major),
+              levels: courseLevels,
+              group: "Group B",
+              estStudents: groups.enrollmentB,
+            });
+          } else {
+            groupingFailure = true;
+          }
         } else {
           sectionUnits.push({
             majors: targetMajors,
@@ -627,15 +848,28 @@ export default function TimetableAutoGeneratorModal({
           });
         }
 
+        if (groupingFailure) {
+          unscheduledSessions.push({
+            label: `${course.code}: no valid two-group split keeps each major together within ${groupCapacity} seats.`,
+            reason: "room",
+          });
+          return;
+        }
+
         // Determine sessions breakdown from sessionSplit / weeklySessionHours / totalHours
         const sessionSpans = getCourseSessionSpans(course);
 
         sectionUnits.forEach(({ majors: unitMajors, levels: unitLevels, group: grp, estStudents }, unitIdx) => {
           const unitLevel = unitLevels[0] || courseLevel;
           const courseCohort = resolveCourseCohort(course, unitLevel);
-          const courseElectiveTracks = getCourseElectiveTracks(course, unitMajors);
+          const courseFacultyNames =
+            grp === "All"
+              ? defaultCourseFacultyNames
+              : course.groupLecturers?.[grp]?.filter(Boolean) ?? [];
+          const assignedFacultyNames =
+            courseFacultyNames.length > 0 ? courseFacultyNames : defaultCourseFacultyNames;
           const capacitySuitableRooms = availableRooms
-            .filter((r) => r.capacity >= estStudents)
+            .filter((room) => room.capacity >= estStudents)
             .sort((a, b) => a.capacity - b.capacity);
 
           let lastScheduledDay = -2;
@@ -647,13 +881,16 @@ export default function TimetableAutoGeneratorModal({
                 ? "Practical"
                 : "Lecture";
             scheduledHours += span;
+            const sessionCompatibleRooms = capacitySuitableRooms.filter((room) =>
+              isRoomCompatibleWithCourse(room, course, sessionType),
+            );
             const selectedRoomList =
               sessionType === "Practical"
                 ? [
-                    ...capacitySuitableRooms.filter((room) => room.type === "Lab"),
-                    ...capacitySuitableRooms.filter((room) => room.type !== "Lab"),
+                    ...sessionCompatibleRooms.filter((room) => room.type === "Lab"),
+                    ...sessionCompatibleRooms.filter((room) => room.type !== "Lab"),
                   ]
-                : capacitySuitableRooms.filter((room) => room.type !== "Lab");
+                : sessionCompatibleRooms.filter((room) => room.type !== "Lab");
             let placed = false;
 
             for (let slot = 0; slot <= totalSlotsPerDay - span; slot++) {
@@ -669,16 +906,14 @@ export default function TimetableAutoGeneratorModal({
                       slot,
                       span,
                       room.code,
-                      courseFacultyNames,
+                      assignedFacultyNames,
                       unitLevel,
                       unitLevels,
                       unitMajors,
                       courseCohort,
                       grp,
                       courseElectiveTracks,
-                      course.isCore === false ||
-                        courseElectiveTracks.length > 0 ||
-                        /\(Elective\)/i.test(course.title),
+                      isCourseElective,
                     )
                   ) {
                     generatedEvents.push({
@@ -689,10 +924,8 @@ export default function TimetableAutoGeneratorModal({
                           ? `${course.title} (${grp}: ${unitMajors.join(", ")})`
                           : course.title,
                       isCore:
-                        course.isCore !== false &&
-                        courseElectiveTracks.length === 0 &&
-                        !/\(Elective\)/i.test(course.title),
-                      person: courseFacultyNames.join("; "),
+                        !isCourseElective,
+                      person: assignedFacultyNames.join("; "),
                       room: room.code,
                       day,
                       start: slot,
@@ -893,10 +1126,11 @@ export default function TimetableAutoGeneratorModal({
               </button>
             </div>
             <p className="auto-gen-room-capacity-note">
-              Starting counts are from the 2024/25 Semester 2 schedule. Update them for the current
-              intake. These are admin-maintained estimates, not live SIS registrations. A positive
-              course enrollment overrides the selected majors' totals; otherwise totals are
-              calculated from the major counts. Majors in each level stay together.
+              Population entries are saved separately for {academicYear}, {currentSemester}, so
+              changing semesters will not overwrite prior records. These are admin-maintained
+              figures, not live SIS registrations. Legacy estimates are shown until you enter
+              current-term values; generation requires explicit current-term population entries.
+              Course enrollment is calculated from these populations.
             </p>
             <div className="auto-gen-population-toolbar">
               <div className="auto-gen-population-levels" aria-label="Enrollment level">
@@ -949,15 +1183,34 @@ export default function TimetableAutoGeneratorModal({
                       >
                         Edit
                       </button>
+                      <button
+                        type="button"
+                        className="spreadsheet-btn"
+                        aria-label={`Delete ${programme.name}`}
+                        onClick={() => deleteMajor(programme)}
+                      >
+                        Delete
+                      </button>
                     </div>
                     <label className="auto-gen-major-field">
                       <span>Students in Level {populationLevel}</span>
+                      <small>
+                        {hasProgrammeLevelPopulation(
+                          studentPopulationRecords,
+                          academicYear,
+                          activeSemesterNum,
+                          programme.code,
+                          populationLevel,
+                        )
+                          ? "Entered for this term"
+                          : "Legacy estimate — confirm for this term"}
+                      </small>
                       <input
                         type="number"
                         min={0}
                         value={
                           populationDrafts[`${programme.code}:${populationLevel}`] ??
-                          String(programme.studentCounts[populationLevel] ?? 0)
+                          String(getMajorPopulation(programme, populationLevel))
                         }
                         onChange={(e) =>
                           setPopulationDrafts((previous) => ({
@@ -987,6 +1240,59 @@ export default function TimetableAutoGeneratorModal({
               <p className="auto-gen-room-capacity-note">
                 No majors are active at Level {populationLevel}. Add a major or edit its levels.
               </p>
+            )}
+            {populationTracks.length > 0 && (
+              <div className="auto-gen-elective-populations">
+                <div className="auto-gen-population-toolbar">
+                  <strong className="auto-gen-population-total">
+                    Elective track total: {electivePopulationTotal}
+                  </strong>
+                </div>
+                <div className="auto-gen-major-grid">
+                  {populationTracks.map((track) => {
+                    const key = `${track.major}:${track.name}`;
+                    const value =
+                      electivePopulationDrafts[key] ?? String(getTrackPopulation(track));
+                    return (
+                      <label key={key} className="auto-gen-population-card">
+                        <span className="auto-gen-major-field">
+                          <span>{track.name}</span>
+                          <small>
+                            {hasElectiveTrackPopulation(
+                              studentPopulationRecords,
+                              academicYear,
+                              activeSemesterNum,
+                              track.major,
+                              track.name,
+                            )
+                              ? `${track.major} - Entered for this term`
+                              : `${track.major} - Set this term's population`}
+                          </small>
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          value={value}
+                          onChange={(event) =>
+                            setElectivePopulationDrafts((previous) => ({
+                              ...previous,
+                              [key]: event.target.value,
+                            }))
+                          }
+                          onBlur={(event) => {
+                            updateTrackPopulation(track, Number(event.target.value) || 0);
+                            setElectivePopulationDrafts((previous) => {
+                              const next = { ...previous };
+                              delete next[key];
+                              return next;
+                            });
+                          }}
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
             )}
             {majorDraft && (
               <div className="auto-gen-major-editor">
@@ -1066,6 +1372,49 @@ export default function TimetableAutoGeneratorModal({
                     </label>
                   ))}
                 </fieldset>
+                <div className="auto-gen-major-form-grid">
+                  <label>
+                    <span>Academic Structure</span>
+                    <select
+                      value={majorDraft.structureMode}
+                      onChange={(event) =>
+                        setMajorDraft((draft) =>
+                          draft
+                            ? {
+                                ...draft,
+                                structureMode: event.target.value as "Repeat" | "Progressive",
+                              }
+                            : draft,
+                        )
+                      }
+                    >
+                      <option value="Repeat">Repeat structure across levels</option>
+                      <option value="Progressive">Progressive structure by level</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>Starting Level</span>
+                    <select
+                      value={majorDraft.startingLevel}
+                      onChange={(event) =>
+                        setMajorDraft((draft) =>
+                          draft
+                            ? {
+                                ...draft,
+                                startingLevel: event.target.value as AcademicLevel,
+                              }
+                            : draft,
+                        )
+                      }
+                    >
+                      {(["100", "200", "300", "400"] as AcademicLevel[]).map((level) => (
+                        <option key={level} value={level}>
+                          Level {level}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
                 <div className="auto-gen-major-editor-actions">
                   <button type="button" className="spreadsheet-btn" onClick={saveMajor}>
                     Save Major
@@ -1089,8 +1438,8 @@ export default function TimetableAutoGeneratorModal({
           <div className="split-box" style={{ margin: 0, padding: "10px 14px" }}>
             <span className="split-badge-pill">AUTOMATED CONSTRAINTS</span>
             <span style={{ fontSize: "12px", color: "#333", marginLeft: "10px" }}>
-              Zero room clashes &bull; Zero lecturer overlaps &bull; 4h courses split into two 2h
-              blocks on non-consecutive days &bull; Oversized shared-level courses split by level.
+              Zero room clashes &bull; Zero lecturer overlaps &bull; Weekly periods derive
+              2/3/2+2/2+3/3+3 sessions &bull; Oversized courses preserve whole-major groups.
             </span>
           </div>
 
@@ -1158,11 +1507,8 @@ export default function TimetableAutoGeneratorModal({
                           {c.code} &bull; {c.title}
                         </strong>
                         <small>
-                          {c.faculty} &bull; {c.department} &bull; {hours}h/wk &bull; {c.enrollment}{" "}
-                          students{" "}
-                          {c.enrollment >= 60 && (
-                            <span style={{ color: "#b42318", fontWeight: 700 }}>(Group A + B)</span>
-                          )}
+                          {c.faculty} &bull; {c.department} &bull; {hours}h/wk &bull; enrollment from
+                          current-term populations
                         </small>
                       </div>
                     </label>

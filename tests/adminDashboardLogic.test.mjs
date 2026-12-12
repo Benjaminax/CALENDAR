@@ -2,11 +2,28 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   getLiveRoomStatuses,
+  isRoomCompatibleWithCourse,
   reassignEventsFromUnavailableRooms,
 } from "../src/lib/roomAvailability.ts";
 import { getTimetableScheduleIntegrity } from "../src/lib/timetableConflicts.ts";
 import { getNextClassOccurrence } from "../src/lib/nextClass.ts";
 import { computeTimingGrid } from "../src/lib/timingTemplate.ts";
+import {
+  getElectiveTrackPopulation,
+  hasProgrammeLevelPopulation,
+  getProgrammeLevelPopulation,
+  setElectiveTrackPopulation,
+  setProgrammeLevelPopulation,
+} from "../src/lib/academicPopulations.ts";
+import { partitionMajorEnrollments } from "../src/lib/majorGrouping.ts";
+import { deriveSessionDistribution } from "../src/lib/sessionDistribution.ts";
+import {
+  approveTimetable,
+  invalidateTimetableApproval,
+  markLecturerConfirmed,
+  requestTimetableRevision,
+} from "../src/lib/approvalWorkflow.ts";
+import { DEFAULT_ACADEMIC_PROGRAMME_RECORDS } from "../src/lib/academicProgrammes.ts";
 
 const timingGrid = {
   slots: ["08:00 - 09:00", "09:00 - 10:00"],
@@ -52,17 +69,174 @@ function createRoom(code, overrides = {}) {
   };
 }
 
+test("student populations remain scoped to their academic year and semester", () => {
+  const semesterOne = setProgrammeLevelPopulation([], "2026/27", 1, "CS", "300", 45);
+  const semesterTwo = setProgrammeLevelPopulation(semesterOne, "2026/27", 2, "CS", "300", 50);
+
+  assert.equal(getProgrammeLevelPopulation(semesterTwo, "2026/27", 1, "CS", "300"), 45);
+  assert.equal(getProgrammeLevelPopulation(semesterTwo, "2026/27", 2, "CS", "300"), 50);
+  assert.equal(hasProgrammeLevelPopulation(semesterTwo, "2026/27", 1, "CS", "300"), true);
+  assert.equal(
+    hasProgrammeLevelPopulation(
+      setProgrammeLevelPopulation([], "2026/27", 1, "CS", "300", 0),
+      "2026/27",
+      1,
+      "CS",
+      "300",
+    ),
+    true,
+  );
+  assert.equal(hasProgrammeLevelPopulation(semesterTwo, "2026/27", 2, "CS", "200"), false);
+  assert.equal(getProgrammeLevelPopulation(semesterTwo, "2027/28", 1, "CS", "300", 12), 12);
+});
+
+test("academic programme records preserve progression configuration defaults", () => {
+  const computerScience = DEFAULT_ACADEMIC_PROGRAMME_RECORDS.find(
+    (programme) => programme.code === "CS",
+  );
+  assert.equal(computerScience?.structureMode, "Progressive");
+  assert.equal(computerScience?.startingLevel, "100");
+  assert.deepEqual(computerScience?.levelCourseCodes, {});
+});
+
+test("elective track populations are independently stored per term and track", () => {
+  const semesterOne = setElectiveTrackPopulation([], "2026/27", 1, "CS", "Networks", 30);
+  const semesterTwo = setElectiveTrackPopulation(semesterOne, "2026/27", 2, "CS", "Networks", 25);
+
+  assert.equal(getElectiveTrackPopulation(semesterTwo, "2026/27", 1, "CS", "Networks"), 30);
+  assert.equal(getElectiveTrackPopulation(semesterTwo, "2026/27", 2, "CS", "Networks"), 25);
+  assert.equal(getElectiveTrackPopulation(semesterTwo, "2026/27", 1, "CS", "AI"), undefined);
+});
+
+test("weekly teaching periods are split into the required session durations", () => {
+  assert.deepEqual(deriveSessionDistribution(2), [2]);
+  assert.deepEqual(deriveSessionDistribution(3), [3]);
+  assert.deepEqual(deriveSessionDistribution(4), [2, 2]);
+  assert.deepEqual(deriveSessionDistribution(5), [2, 3]);
+  assert.deepEqual(deriveSessionDistribution(6), [3, 3]);
+});
+
+test("major groups remain indivisible while balancing within classroom capacity", () => {
+  const groups = partitionMajorEnrollments(
+    [
+      { major: "CS", students: 45 },
+      { major: "IT", students: 30 },
+      { major: "CE", students: 20 },
+    ],
+    50,
+  );
+
+  assert.ok(groups);
+  assert.equal(groups.enrollmentA, 45);
+  assert.equal(groups.enrollmentB, 50);
+  assert.deepEqual(groups.groupA.map((item) => item.major), ["CS"]);
+  assert.deepEqual(groups.groupB.map((item) => item.major), ["CE", "IT"]);
+  assert.equal(
+    partitionMajorEnrollments([{ major: "CS", students: 55 }, { major: "IT", students: 20 }], 50),
+    null,
+  );
+  assert.equal(
+    partitionMajorEnrollments(
+      [
+        { major: "CS", students: 40 },
+        { major: "IT", students: 40 },
+        { major: "CE", students: 40 },
+      ],
+      50,
+    ),
+    null,
+  );
+});
+
+test("room assignment categories enforce specialization and optional general use", () => {
+  const specializedLab = createRoom("LAB1", {
+    type: "Lab",
+    specialized: true,
+    specializedFor: "Computing",
+    assignmentCategory: "Specialized",
+    allowGeneralUse: false,
+  });
+  const flexibleSpecializedLab = {
+    ...specializedLab,
+    code: "LAB2",
+    allowGeneralUse: true,
+  };
+  const generalRoom = createRoom("A101", {
+    assignmentCategory: "General-purpose",
+    features: "Projector, Whiteboard",
+  });
+
+  assert.equal(
+    isRoomCompatibleWithCourse(specializedLab, { roomRequirement: "Computing" }, "Practical"),
+    true,
+  );
+  assert.equal(
+    isRoomCompatibleWithCourse(specializedLab, { roomRequirement: "Robotics" }, "Practical"),
+    false,
+  );
+  assert.equal(
+    isRoomCompatibleWithCourse(flexibleSpecializedLab, { roomRequirement: "Robotics" }, "Lecture"),
+    true,
+  );
+  assert.equal(
+    isRoomCompatibleWithCourse(generalRoom, { roomRequirement: "Computing" }, "Lecture"),
+    false,
+  );
+});
+
+test("approval workflow preserves distinct states and invalidates changed schedules", () => {
+  const lecturer = {
+    id: "faculty-1",
+    name: "Lecturer One",
+    department: "Informatics",
+    email: "lecturer.one@acity.edu.gh",
+    confirmed: false,
+    confirmedAt: null,
+    loadHours: 0,
+    unavailability: [],
+  };
+  const confirmed = markLecturerConfirmed(lecturer, "lecturer.one@acity.edu.gh", "2026-12-12");
+  assert.equal(confirmed.confirmed, true);
+  assert.equal(confirmed.approvalStatus, "Lecturer confirmed");
+
+  const approved = approveTimetable(confirmed, "Admin", "2026-12-12");
+  assert.equal(approved.adminApproved, true);
+  assert.equal(approved.approvalStatus, "Admin approved");
+
+  const invalidated = invalidateTimetableApproval(
+    approved,
+    "System",
+    "2026-12-12",
+    "A session changed.",
+  );
+  assert.equal(invalidated.confirmed, false);
+  assert.equal(invalidated.adminApproved, false);
+  assert.equal(invalidated.approvalStatus, "Awaiting lecturer confirmation");
+
+  const revision = requestTimetableRevision(
+    confirmed,
+    "lecturer.one@acity.edu.gh",
+    "Move the Wednesday session.",
+    "2026-12-12",
+    "CS1001",
+    "event-1",
+  );
+  assert.equal(revision.approvalStatus, "Revision requested");
+  assert.equal(revision.revisionRequests?.[0]?.reason, "Move the Wednesday session.");
+  assert.equal(revision.approvalAudit?.at(-1)?.action, "revision-requested");
+});
+
 test("room status uses the active timetable and marks maintenance as unavailable", () => {
   const statuses = getLiveRoomStatuses(
     [createRoom("A101"), createRoom("B201", { status: "Maintenance" }), createRoom("C301")],
     [createEvent()],
     1,
-    new Date(2026, 0, 5, 8, 30),
+    new Date(Date.UTC(2026, 0, 5, 8, 30)),
     timingGrid,
   );
 
-  assert.equal(statuses.get("A101"), "In use");
-  assert.equal(statuses.get("B201"), "Maintenance");
+  assert.equal(statuses.get("A101"), "In session");
+  assert.equal(statuses.get("B201"), "Under maintenance");
   assert.equal(statuses.get("C301"), "Available");
 });
 

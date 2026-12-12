@@ -194,6 +194,8 @@ export function sanitizePublicStudentWorkspace(data: {
         "semesterStartDate",
         "semesterEndDate",
         "timingTemplate",
+        "electiveTracks",
+        "trackElectiveCourses",
       ])
     : data.settings;
   if (isRecord(data.settings) && isRecord(settings)) {
@@ -216,6 +218,45 @@ export function sanitizePublicStudentWorkspace(data: {
         "degreeType",
         "levels",
       ]);
+    }
+    if (Array.isArray(data.settings.electiveTracks)) {
+      settings.electiveTracks = pickRecordArrayFields(data.settings.electiveTracks, [
+        "name",
+        "major",
+        "semester1",
+        "semester2",
+      ]);
+    }
+    if (Array.isArray(data.settings.trackElectiveCourses)) {
+      settings.trackElectiveCourses = pickRecordArrayFields(
+        data.settings.trackElectiveCourses,
+        [
+          "code",
+          "title",
+          "department",
+          "academicFaculty",
+          "semester",
+          "isCore",
+          "level",
+          "levels",
+          "cohort",
+          "universal",
+          "programmes",
+          "credits",
+          "lectureHours",
+          "labHours",
+          "weeklySessionHours",
+          "electiveTrack",
+          "electiveMajor",
+          "electiveSemester",
+          "enrollment",
+          "faculty",
+          "requiresSplit",
+          "roomRequirement",
+          "groupLecturers",
+          "prerequisites",
+        ],
+      );
     }
   }
 
@@ -242,6 +283,8 @@ export function sanitizePublicStudentWorkspace(data: {
       "enrollment",
       "faculty",
       "requiresSplit",
+      "roomRequirement",
+      "groupLecturers",
       "prerequisites",
     ]),
     rooms: pickRecordArrayFields(data.rooms, [
@@ -251,6 +294,8 @@ export function sanitizePublicStudentWorkspace(data: {
       "type",
       "specialized",
       "specializedFor",
+      "assignmentCategory",
+      "allowGeneralUse",
       "features",
       "status",
     ]),
@@ -318,6 +363,74 @@ function sanitizeUnavailability(
   return sanitized;
 }
 
+function sanitizeApprovalStatus(value: unknown): string | null {
+  const statuses = [
+    "Generated",
+    "Awaiting lecturer confirmation",
+    "Revision requested",
+    "Lecturer confirmed",
+  ];
+  return typeof value === "string" && statuses.includes(value) ? value : null;
+}
+
+function sanitizeRevisionRequests(value: unknown): Record<string, unknown>[] | null {
+  if (!Array.isArray(value) || value.length > 40) return null;
+  const sanitized: Record<string, unknown>[] = [];
+  for (const entry of value) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.id !== "string" ||
+      typeof entry.reason !== "string" ||
+      typeof entry.requestedAt !== "string" ||
+      (entry.status !== "Open" && entry.status !== "Resolved")
+    ) {
+      return null;
+    }
+    sanitized.push({
+      id: entry.id,
+      courseCode: typeof entry.courseCode === "string" ? entry.courseCode : undefined,
+      eventId: typeof entry.eventId === "string" ? entry.eventId : undefined,
+      reason: entry.reason,
+      requestedAt: entry.requestedAt,
+      status: entry.status,
+    });
+  }
+  return sanitized;
+}
+
+function sanitizeApprovalAudit(value: unknown): Record<string, unknown>[] | null {
+  if (!Array.isArray(value) || value.length > 80) return null;
+  const actions = [
+    "generated",
+    "changed",
+    "confirmed",
+    "revision-requested",
+    "admin-approved",
+    "rejected",
+  ];
+  const sanitized: Record<string, unknown>[] = [];
+  for (const entry of value) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.action !== "string" ||
+      !actions.includes(entry.action) ||
+      typeof entry.actor !== "string" ||
+      typeof entry.at !== "string"
+    ) {
+      return null;
+    }
+    sanitized.push({
+      action: entry.action,
+      actor: entry.actor,
+      at: entry.at,
+      reason: typeof entry.reason === "string" ? entry.reason : undefined,
+      courseCode: typeof entry.courseCode === "string" ? entry.courseCode : undefined,
+      eventId: typeof entry.eventId === "string" ? entry.eventId : undefined,
+    });
+  }
+  return sanitized;
+}
+
 export function redactFacultyForRole(faculty: unknown, identity: WorkspaceIdentity): unknown {
   if (identity.role === "Admin" || !Array.isArray(faculty)) return faculty;
   return faculty.map((member) => {
@@ -342,15 +455,92 @@ export function mergeTeacherUnavailability(
   }
 
   const unavailability = sanitizeUnavailability(submittedMatches[0].unavailability);
-  if (!unavailability) {
-    return { error: { status: 400, message: "Invalid unavailability data." } };
+  const savedMember = savedMatches[0];
+  const savedApprovalStatus =
+    typeof savedMember.approvalStatus === "string"
+      ? savedMember.approvalStatus
+      : savedMember.adminApproved === true
+        ? "Admin approved"
+        : savedMember.confirmed === true
+          ? "Lecturer confirmed"
+          : "Awaiting lecturer confirmation";
+  const approvalStatus =
+    submittedMatches[0].approvalStatus === undefined
+      ? savedApprovalStatus
+      : sanitizeApprovalStatus(submittedMatches[0].approvalStatus);
+  const revisionRequests =
+    submittedMatches[0].revisionRequests === undefined
+      ? []
+      : sanitizeRevisionRequests(submittedMatches[0].revisionRequests);
+  const existingApprovalAudit = sanitizeApprovalAudit(savedMember.approvalAudit) ?? [];
+  const submittedRevisionRequests =
+    revisionRequests && revisionRequests.length > 0 ? revisionRequests : [];
+  const previousRevisionIds = new Set(
+    Array.isArray(savedMember.revisionRequests)
+      ? savedMember.revisionRequests
+          .filter(isRecord)
+          .map((request) => request.id)
+          .filter((id): id is string => typeof id === "string")
+      : [],
+  );
+  const newRevisionRequest = submittedRevisionRequests.find(
+    (request) => !previousRevisionIds.has(String(request.id)),
+  );
+  const confirmed =
+    submittedMatches[0].confirmed === undefined
+      ? savedMember.confirmed === true
+      : submittedMatches[0].confirmed;
+  const confirmedAt =
+    submittedMatches[0].confirmedAt === undefined
+      ? savedMember.confirmedAt ?? null
+      : submittedMatches[0].confirmedAt;
+  const approvalAudit = [...existingApprovalAudit];
+  if (approvalStatus === "Lecturer confirmed" && savedMember.confirmed !== true) {
+    approvalAudit.push({
+      action: "confirmed",
+      actor: email,
+      at: typeof confirmedAt === "string" ? confirmedAt : new Date().toISOString(),
+    });
+  }
+  if (approvalStatus === "Revision requested" && newRevisionRequest) {
+    approvalAudit.push({
+      action: "revision-requested",
+      actor: email,
+      at: String(newRevisionRequest.requestedAt),
+      reason: String(newRevisionRequest.reason),
+      courseCode:
+        typeof newRevisionRequest.courseCode === "string"
+          ? newRevisionRequest.courseCode
+          : undefined,
+      eventId:
+        typeof newRevisionRequest.eventId === "string" ? newRevisionRequest.eventId : undefined,
+    });
+  }
+  if (
+    !unavailability ||
+    !approvalStatus ||
+    !revisionRequests ||
+    typeof confirmed !== "boolean" ||
+    (confirmedAt !== null && typeof confirmedAt !== "string")
+  ) {
+    return { error: { status: 400, message: "Invalid lecturer timetable update." } };
   }
 
   return {
     data: currentFaculty.map((member) => {
       if (!isRecord(member)) return member;
       const saved = stripMongoId(member);
-      return normalizeEmail(member.email) === email ? { ...saved, unavailability } : saved;
+      return normalizeEmail(member.email) === email
+        ? {
+            ...saved,
+            unavailability,
+            confirmed,
+            confirmedAt,
+            approvalStatus,
+            revisionRequests,
+            approvalAudit,
+          }
+        : saved;
     }),
   };
 }

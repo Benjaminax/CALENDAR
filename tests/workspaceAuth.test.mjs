@@ -76,6 +76,27 @@ test("public student data excludes staff records and administrative fields", () 
     settings: {
       academicYear: "2026/27",
       uploadedSpreadsheets: { fileName: "staff.xlsx" },
+      studentPopulationRecords: [
+        { academicYear: "2026/27", semester: 1, programmeLevelPopulations: [] },
+      ],
+      electiveTracks: [
+        {
+          name: "Networks",
+          major: "CS",
+          semester1: ["CS101"],
+          semester2: ["CS201"],
+          privateNote: "Internal",
+        },
+      ],
+      trackElectiveCourses: [
+        {
+          code: "CS101",
+          title: "Networks",
+          credits: 3,
+          enrollment: 30,
+          internalNote: "Internal",
+        },
+      ],
       timingTemplate: { startTime: "08:00", periodsPerDay: 9, internalNote: "Private" },
       academicProgrammes: [
         {
@@ -95,6 +116,12 @@ test("public student data excludes staff records and administrative fields", () 
     academicYear: "2026/27",
     timingTemplate: { startTime: "08:00", periodsPerDay: 9 },
     academicProgrammes: [{ code: "CS", name: "Computer Science", levels: ["100"] }],
+    electiveTracks: [
+      { name: "Networks", major: "CS", semester1: ["CS101"], semester2: ["CS201"] },
+    ],
+    trackElectiveCourses: [
+      { code: "CS101", title: "Networks", credits: 3, enrollment: 30 },
+    ],
   });
 });
 
@@ -163,13 +190,17 @@ test("redacts faculty emails for students while preserving the teacher's own ema
   assert.deepEqual(redactFacultyForRole(faculty, { role: "Admin", email: "" }), faculty);
 });
 
-test("teacher updates can change only their own unavailability", () => {
+test("teacher updates can change only their own availability and approval state", () => {
   const current = [
     {
       id: "one",
       email: "teacher.one@acity.edu.gh",
       name: "Teacher One",
       unavailability: [],
+      confirmed: false,
+      confirmedAt: null,
+      adminApproved: false,
+      adminApprovedAt: null,
     },
     {
       id: "two",
@@ -184,6 +215,13 @@ test("teacher updates can change only their own unavailability", () => {
       email: "teacher.one@acity.edu.gh",
       name: "Changed Name",
       unavailability: [{ day: 2, slot: 4, reason: "Class" }],
+      confirmed: true,
+      confirmedAt: "2026-12-12",
+      approvalStatus: "Lecturer confirmed",
+      revisionRequests: [],
+      approvalAudit: [],
+      adminApproved: true,
+      adminApprovedAt: "Tampered",
     },
     {
       id: "two",
@@ -200,6 +238,19 @@ test("teacher updates can change only their own unavailability", () => {
         email: "teacher.one@acity.edu.gh",
         name: "Teacher One",
         unavailability: [{ day: 2, slot: 4, reason: "Class" }],
+        confirmed: true,
+        confirmedAt: "2026-12-12",
+        approvalStatus: "Lecturer confirmed",
+        revisionRequests: [],
+        approvalAudit: [
+          {
+            action: "confirmed",
+            actor: "teacher.one@acity.edu.gh",
+            at: "2026-12-12",
+          },
+        ],
+        adminApproved: false,
+        adminApprovedAt: null,
       },
       current[1],
     ],

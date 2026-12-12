@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from "react";
+import { createPortal } from "react-dom";
 import type { CourseData, RoomFacility, TimetableEvent, TimetableEventsSetter } from "../App";
 import {
   readSpreadsheetFile,
@@ -28,6 +29,7 @@ interface RoomFacilityManagerProps {
 
 const ROOM_TYPES: RoomFacility["type"][] = ["Lecture", "Lab", "Auditorium", "Hall"];
 const ROOM_STATUSES: RoomFacility["status"][] = ["Available", "In use", "Maintenance"];
+const LIVE_ROOM_STATUSES = ["Available", "In session", "Under maintenance"];
 const DAY_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export default function RoomFacilityManager({
@@ -74,6 +76,11 @@ export default function RoomFacilityManager({
   const [filterStatus, setFilterStatus] = useState<string>("All");
   const [isAddingRoom, setIsAddingRoom] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
+  const [pendingImport, setPendingImport] = useState<{
+    fileName: string;
+    rows: string[][];
+    result: ReturnType<typeof parseRoomsFromSpreadsheetRows>;
+  } | null>(null);
   const [editingRoomCode, setEditingRoomCode] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<RoomFacility | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -111,34 +118,7 @@ export default function RoomFacilityManager({
     try {
       const rows = await readSpreadsheetFile(file);
       const res = parseRoomsFromSpreadsheetRows(rows, rooms);
-      const maintenanceRoomCodes = new Set(
-        res.mergedRooms.filter((room) => room.status === "Maintenance").map((room) => room.code),
-      );
-      const reassignment = reassignEventsFromUnavailableRooms(
-        events,
-        res.mergedRooms,
-        maintenanceRoomCodes,
-        courses,
-      );
-      if (reassignment.movedCount + reassignment.unassignedCount > 0) {
-        const eventsUpdated = setEvents(reassignment.events);
-        if (!eventsUpdated) {
-          throw new Error("Could not reassign timetable sessions from maintenance rooms.");
-        }
-      }
-      setRooms(res.mergedRooms);
-      const assignmentNotice =
-        reassignment.movedCount + reassignment.unassignedCount > 0
-          ? ` Moved ${reassignment.movedCount} class(es) to available classrooms; ${
-              reassignment.unassignedCount > 0
-                ? `${reassignment.unassignedCount} still need a room (${reassignment.unassignedEventCodes.join(", ")}).`
-                : "all affected classes now have a room."
-            }`
-          : "";
-      onNotify(
-        `Processed ${file.name}: ${res.addedCount} rooms added, ${res.updatedCount} updated (${res.mergedRooms.length} total).${assignmentNotice}`,
-        reassignment.unassignedCount > 0 ? "info" : "success",
-      );
+      setPendingImport({ fileName: file.name, rows, result: res });
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : "Failed to parse classroom spreadsheet.",
@@ -148,6 +128,41 @@ export default function RoomFacilityManager({
       setIsImporting(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
+  };
+
+  const confirmPendingImport = () => {
+    if (!pendingImport) return;
+    const res = pendingImport.result;
+    const maintenanceRoomCodes = new Set(
+      res.mergedRooms.filter((room) => room.status === "Maintenance").map((room) => room.code),
+    );
+    const reassignment = reassignEventsFromUnavailableRooms(
+      events,
+      res.mergedRooms,
+      maintenanceRoomCodes,
+      courses,
+    );
+    if (reassignment.movedCount + reassignment.unassignedCount > 0) {
+      const eventsUpdated = setEvents(reassignment.events);
+      if (!eventsUpdated) {
+        onNotify("Could not reassign timetable sessions from maintenance rooms.", "error");
+        return;
+      }
+    }
+    setRooms(res.mergedRooms);
+    const assignmentNotice =
+      reassignment.movedCount + reassignment.unassignedCount > 0
+        ? ` Moved ${reassignment.movedCount} class(es) to available classrooms; ${
+            reassignment.unassignedCount > 0
+              ? `${reassignment.unassignedCount} still need a room (${reassignment.unassignedEventCodes.join(", ")}).`
+              : "all affected classes now have a room."
+          }`
+        : "";
+    onNotify(
+      `Processed ${pendingImport.fileName}: ${res.addedCount} rooms added, ${res.updatedCount} updated (${res.mergedRooms.length} total).${assignmentNotice}`,
+      reassignment.unassignedCount > 0 ? "info" : "success",
+    );
+    setPendingImport(null);
   };
 
   const handleExportRoomsCSV = () => {
@@ -160,6 +175,8 @@ export default function RoomFacilityManager({
         "Type",
         "Specialized",
         "Specialized For",
+        "Assignment Category",
+        "Allows General-Purpose Use",
         "Features",
         "Status",
       ],
@@ -170,8 +187,11 @@ export default function RoomFacilityManager({
         r.type,
         r.specialized || r.type === "Lab" ? "Yes" : "No",
         r.specializedFor || "",
+        r.assignmentCategory ??
+          (r.specialized || r.type === "Lab" ? "Specialized" : "General-purpose"),
+        r.allowGeneralUse ? "Yes" : "No",
         r.features,
-        roomStatuses.get(r.code) ?? "Available",
+        r.status,
       ]),
     );
   };
@@ -186,11 +206,24 @@ export default function RoomFacilityManager({
         "Type",
         "Specialized",
         "Specialized For",
+        "Assignment Category",
+        "Allows General-Purpose Use",
         "Features",
         "Status",
       ],
       [
-        ["L1", "Lecture Block", 45, "Lecture", "No", "", "Projector, Whiteboard", "Available"],
+        [
+          "L1",
+          "Lecture Block",
+          45,
+          "Lecture",
+          "No",
+          "",
+          "General-purpose",
+          "No",
+          "Projector, Whiteboard",
+          "Available",
+        ],
         [
           "Robotics Lab",
           "Engineering Block",
@@ -198,6 +231,8 @@ export default function RoomFacilityManager({
           "Lab",
           "Yes",
           "Robotics & Embedded Systems",
+          "Specialized",
+          "No",
           "Workbenches, 3D printers, Oscilloscopes",
           "Available",
         ],
@@ -208,6 +243,8 @@ export default function RoomFacilityManager({
           "Lab",
           "Yes",
           "Computing & Programming",
+          "Specialized",
+          "Yes",
           "50 workstations, Dual 4K Projectors",
           "Available",
         ],
@@ -233,6 +270,13 @@ export default function RoomFacilityManager({
       capacity: Math.max(1, Number(newRoomDraft.capacity) || 30),
       specialized: Boolean(newRoomDraft.specialized || newRoomDraft.specializedFor?.trim()),
       specializedFor: newRoomDraft.specialized ? newRoomDraft.specializedFor?.trim() || "" : "",
+      assignmentCategory:
+        newRoomDraft.assignmentCategory ??
+        (newRoomDraft.specialized ? "Specialized" : "General-purpose"),
+      allowGeneralUse:
+        newRoomDraft.assignmentCategory === "Specialized"
+          ? Boolean(newRoomDraft.allowGeneralUse)
+          : false,
       features: newRoomDraft.features.trim() || "Standard classroom setup",
     };
     setRooms((prev) => [created, ...prev]);
@@ -244,6 +288,8 @@ export default function RoomFacilityManager({
       type: "Lecture",
       specialized: false,
       specializedFor: "",
+      assignmentCategory: "General-purpose",
+      allowGeneralUse: false,
       features: "Projector, Whiteboard",
       status: "Available",
     });
@@ -256,6 +302,10 @@ export default function RoomFacilityManager({
       ...room,
       specialized: room.specialized ?? (room.type === "Lab" || Boolean(room.specializedFor)),
       specializedFor: room.specializedFor || "",
+      assignmentCategory:
+        room.assignmentCategory ??
+        (room.specialized || room.type === "Lab" ? "Specialized" : "General-purpose"),
+      allowGeneralUse: room.allowGeneralUse ?? false,
     });
   };
 
@@ -281,6 +331,13 @@ export default function RoomFacilityManager({
       capacity: Math.max(1, Number(editDraft.capacity) || 1),
       specialized: Boolean(editDraft.specialized || editDraft.specializedFor?.trim()),
       specializedFor: editDraft.specialized ? editDraft.specializedFor?.trim() || "" : "",
+      assignmentCategory:
+        editDraft.assignmentCategory ??
+        (editDraft.specialized ? "Specialized" : "General-purpose"),
+      allowGeneralUse:
+        editDraft.assignmentCategory === "Specialized"
+          ? Boolean(editDraft.allowGeneralUse)
+          : false,
       features: editDraft.features.trim() || "Standard classroom setup",
     };
 
@@ -403,7 +460,7 @@ export default function RoomFacilityManager({
             aria-label="Filter by room status"
           >
             <option value="All">All Statuses</option>
-            {ROOM_STATUSES.map((s) => (
+            {LIVE_ROOM_STATUSES.map((s) => (
               <option key={s} value={s}>
                 {s}
               </option>
@@ -453,6 +510,10 @@ export default function RoomFacilityManager({
           </button>
         </div>
       </div>
+      <p className="auto-gen-room-capacity-note">
+        Live status is calculated from the timetable using Ghana time; it does not represent
+        sensor-confirmed physical occupancy.
+      </p>
 
       {/* Inline Add Room Form */}
       {isAddingRoom && (
@@ -501,6 +562,8 @@ export default function RoomFacilityManager({
                     ...p,
                     type: nextType,
                     specialized: nextType === "Lab" ? true : p.specialized,
+                    assignmentCategory:
+                      nextType === "Lab" ? "Specialized" : p.assignmentCategory,
                   }));
                 }}
               >
@@ -512,21 +575,25 @@ export default function RoomFacilityManager({
               </select>
             </div>
             <div>
-              <label>Specialized Room?</label>
+              <label>Assignment Category</label>
               <select
-                value={newRoomDraft.specialized ? "Yes" : "No"}
+                value={newRoomDraft.assignmentCategory ?? "General-purpose"}
                 onChange={(e) =>
                   setNewRoomDraft((p) => ({
                     ...p,
-                    specialized: e.target.value === "Yes",
+                    assignmentCategory: e.target
+                      .value as RoomFacility["assignmentCategory"],
+                    specialized: e.target.value === "Specialized",
+                    allowGeneralUse:
+                      e.target.value === "Specialized" ? p.allowGeneralUse : false,
                   }))
                 }
               >
-                <option value="No">No (General Purpose)</option>
-                <option value="Yes">Yes (Specialized)</option>
+                <option value="General-purpose">General-purpose classroom</option>
+                <option value="Specialized">Specialized classroom</option>
               </select>
             </div>
-            {newRoomDraft.specialized && (
+            {newRoomDraft.assignmentCategory === "Specialized" && (
               <div>
                 <label>Specialized For (Purpose)</label>
                 <input
@@ -537,6 +604,23 @@ export default function RoomFacilityManager({
                     setNewRoomDraft((p) => ({ ...p, specializedFor: e.target.value }))
                   }
                 />
+              </div>
+            )}
+            {newRoomDraft.assignmentCategory === "Specialized" && (
+              <div>
+                <label>Allow General Academic Use?</label>
+                <select
+                  value={newRoomDraft.allowGeneralUse ? "Yes" : "No"}
+                  onChange={(e) =>
+                    setNewRoomDraft((p) => ({
+                      ...p,
+                      allowGeneralUse: e.target.value === "Yes",
+                    }))
+                  }
+                >
+                  <option value="No">No</option>
+                  <option value="Yes">Yes</option>
+                </select>
               </div>
             )}
             <div>
@@ -598,9 +682,9 @@ export default function RoomFacilityManager({
           );
           const roomStatus = isEditing
             ? isEditing.status === "Maintenance"
-              ? "Maintenance"
+              ? "Under maintenance"
               : liveEvent
-                ? "In use"
+                ? "In session"
                 : "Available"
             : roomStatuses.get(room.code) ?? "Available";
           return (
@@ -686,19 +770,25 @@ export default function RoomFacilityManager({
                   </div>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
                     <label style={{ display: "grid", gap: "3px", fontSize: "11px", fontWeight: 600 }}>
-                      Specialized?
+                      Assignment Category
                       <select
                         className="table-cell-input"
-                        value={editDraft.specialized ? "Yes" : "No"}
+                        value={editDraft.assignmentCategory ?? "General-purpose"}
                         onChange={(e) =>
                           setEditDraft({
                             ...editDraft,
-                            specialized: e.target.value === "Yes",
+                            assignmentCategory: e.target
+                              .value as RoomFacility["assignmentCategory"],
+                            specialized: e.target.value === "Specialized",
+                            allowGeneralUse:
+                              e.target.value === "Specialized"
+                                ? editDraft.allowGeneralUse
+                                : false,
                           })
                         }
                       >
-                        <option value="No">No</option>
-                        <option value="Yes">Yes</option>
+                        <option value="General-purpose">General-purpose</option>
+                        <option value="Specialized">Specialized</option>
                       </select>
                     </label>
                     <label style={{ display: "grid", gap: "3px", fontSize: "11px", fontWeight: 600 }}>
@@ -727,7 +817,7 @@ export default function RoomFacilityManager({
                       {roomStatus}
                     </output>
                   </label>
-                  {editDraft.specialized && (
+                  {editDraft.assignmentCategory === "Specialized" && (
                     <label style={{ display: "grid", gap: "3px", fontSize: "11px", fontWeight: 600 }}>
                       Specialized For
                       <input
@@ -739,6 +829,24 @@ export default function RoomFacilityManager({
                           setEditDraft({ ...editDraft, specializedFor: e.target.value })
                         }
                       />
+                    </label>
+                  )}
+                  {editDraft.assignmentCategory === "Specialized" && (
+                    <label style={{ display: "grid", gap: "3px", fontSize: "11px", fontWeight: 600 }}>
+                      Allow General Academic Use
+                      <select
+                        className="table-cell-input"
+                        value={editDraft.allowGeneralUse ? "Yes" : "No"}
+                        onChange={(e) =>
+                          setEditDraft({
+                            ...editDraft,
+                            allowGeneralUse: e.target.value === "Yes",
+                          })
+                        }
+                      >
+                        <option value="No">No</option>
+                        <option value="Yes">Yes</option>
+                      </select>
                     </label>
                   )}
                   <label style={{ display: "grid", gap: "3px", fontSize: "11px", fontWeight: 600 }}>
@@ -781,7 +889,7 @@ export default function RoomFacilityManager({
                     </span>
                     <span
                       className={
-                        roomStatus === "Maintenance"
+                        roomStatus === "Under maintenance"
                           ? "room-state warning"
                           : roomStatus === "Available"
                             ? "room-state available"
@@ -795,13 +903,13 @@ export default function RoomFacilityManager({
                         background:
                           roomStatus === "Available"
                             ? "#e6f4ea"
-                            : roomStatus === "Maintenance"
+                            : roomStatus === "Under maintenance"
                               ? "#feefe3"
                               : "#f1f3f4",
                         color:
                           roomStatus === "Available"
                             ? "#137333"
-                            : roomStatus === "Maintenance"
+                            : roomStatus === "Under maintenance"
                               ? "#b06000"
                               : "#333",
                       }}
@@ -820,6 +928,19 @@ export default function RoomFacilityManager({
                       <div>
                         <dt>Specialized For</dt>
                         <dd>{room.specializedFor || `${room.type} sessions`}</dd>
+                      </div>
+                    )}
+                    <div>
+                      <dt>Assignment Category</dt>
+                      <dd>
+                        {room.assignmentCategory ??
+                          (isSpecialized ? "Specialized" : "General-purpose")}
+                      </dd>
+                    </div>
+                    {room.assignmentCategory === "Specialized" && (
+                      <div>
+                        <dt>General Academic Use</dt>
+                        <dd>{room.allowGeneralUse ? "Enabled" : "Disabled"}</dd>
                       </div>
                     )}
                     <div>
@@ -967,6 +1088,89 @@ export default function RoomFacilityManager({
           <strong>Import Spreadsheet</strong> to add rooms.
         </div>
       )}
+      {pendingImport &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Classroom import preview"
+            style={{
+              position: "fixed",
+              inset: 0,
+              zIndex: 1000,
+              background: "rgba(15,23,42,.55)",
+              display: "grid",
+              placeItems: "center",
+              padding: "20px",
+            }}
+          >
+            <div
+              style={{
+                width: "min(920px, 100%)",
+                maxHeight: "80vh",
+                overflow: "auto",
+                background: "#fff",
+                borderRadius: "14px",
+                padding: "20px",
+                boxShadow: "0 24px 60px rgba(15,23,42,.25)",
+              }}
+            >
+              <h3 style={{ marginTop: 0 }}>Preview classroom import</h3>
+              <p style={{ color: "#475569", fontSize: "13px" }}>
+                {pendingImport.fileName}: {pendingImport.result.addedCount} new classrooms and{" "}
+                {pendingImport.result.updatedCount} updates. Existing records are updated only after
+                confirmation.
+              </p>
+              <div style={{ overflowX: "auto", border: "1px solid #e2e8f0", borderRadius: "8px" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "12px" }}>
+                  <tbody>
+                    {pendingImport.rows.slice(0, 6).map((row, rowIndex) => (
+                      <tr key={`${row.join("-")}-${rowIndex}`}>
+                        {row.slice(0, 10).map((cell, cellIndex) => (
+                          <td
+                            key={`${cell}-${cellIndex}`}
+                            style={{
+                              padding: "8px",
+                              borderBottom: "1px solid #e2e8f0",
+                              fontWeight: rowIndex === 0 ? 700 : 400,
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            {cell || "-"}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "flex-end",
+                  gap: "8px",
+                  marginTop: "16px",
+                }}
+              >
+                <button
+                  type="button"
+                  className="spreadsheet-btn"
+                  onClick={() => setPendingImport(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="spreadsheet-btn spreadsheet-btn--primary"
+                  onClick={confirmPendingImport}
+                >
+                  Confirm Import
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
