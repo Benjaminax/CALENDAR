@@ -7578,6 +7578,55 @@ button:disabled {
   display: grid;
   gap: 8px;
 }
+.course-level-selector {
+  display: grid;
+  gap: 8px;
+}
+.course-selection-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.course-selection-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px 5px 9px;
+  border: 1px solid #d4d4d8;
+  border-radius: 999px;
+  background: #fff;
+  color: #27272a;
+  font-size: 11px;
+  font-weight: 600;
+}
+.course-selection-chip button {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #f4f4f5;
+  color: #52525b;
+  cursor: pointer;
+  line-height: 18px;
+}
+.course-selection-chip button:hover {
+  background: #e4e4e7;
+  color: #111;
+}
+.course-selection-chip button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+.course-enrollment-warning {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 11.5px;
+}
 .course-audience-empty {
   color: #71717a;
   font-size: 11px;

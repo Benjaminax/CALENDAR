@@ -21,12 +21,17 @@ import {
 import type { AcademicProgrammeRecord } from "../lib/academicProgrammes";
 import { getCourseLevels, getCourseMajorCodes } from "../lib/courseProgrammes";
 import { deriveSessionDistribution } from "../lib/sessionDistribution";
+import { calculateCourseEnrollmentPlan } from "../lib/courseEnrollment";
+import type { StudentPopulationRecord } from "../lib/academicPopulations";
 
 interface CourseSpreadsheetManagerProps {
   courses: CourseData[];
   setCourses: React.Dispatch<React.SetStateAction<CourseData[]>>;
   academicProgrammes: AcademicProgrammeRecord[];
   electiveTracks: ElectiveTrack[];
+  studentPopulationRecords: StudentPopulationRecord[];
+  academicYear: string;
+  currentSemester: "Semester 1" | "Semester 2";
   rooms?: RoomFacility[];
   setRooms?: React.Dispatch<React.SetStateAction<RoomFacility[]>>;
   events: TimetableEvent[];
@@ -104,25 +109,45 @@ export function CourseLevelSelector({
   selectedLevels: string[];
   onChange: (levels: AcademicLevel[]) => void;
 }) {
-  const toggleLevel = (level: AcademicLevel) => {
-    const next = selectedLevels.includes(level)
-      ? selectedLevels.filter((selected) => selected !== level)
-      : [...selectedLevels, level];
-    if (next.length > 0) onChange(next as AcademicLevel[]);
-  };
-
   return (
-    <div className="course-audience-options" aria-label="Course levels">
-      {ACADEMIC_LEVEL_OPTIONS.map((level) => (
-        <label key={level}>
-          <input
-            type="checkbox"
-            checked={selectedLevels.includes(level)}
-            onChange={() => toggleLevel(level)}
-          />
-          L{level}
-        </label>
-      ))}
+    <div className="course-level-selector">
+      <select
+        value=""
+        onChange={(event) => {
+          const level = event.target.value as AcademicLevel;
+          if (level && !selectedLevels.some((selected) => selected === level))
+            onChange([...selectedLevels, level] as AcademicLevel[]);
+        }}
+        aria-label="Add a course level"
+      >
+        <option value="">Add a level</option>
+        {ACADEMIC_LEVEL_OPTIONS.filter((level) => !selectedLevels.includes(level)).map((level) => (
+          <option key={level} value={level}>
+            Level {level}
+          </option>
+        ))}
+      </select>
+      {selectedLevels.length > 0 && (
+        <div className="course-selection-chips">
+          {selectedLevels.map((level) => (
+            <span key={level} className="course-selection-chip">
+              Level {level}
+              <button
+                type="button"
+                aria-label={`Remove Level ${level}`}
+                onClick={() =>
+                  onChange(
+                    selectedLevels.filter((selected) => selected !== level) as AcademicLevel[],
+                  )
+                }
+                disabled={selectedLevels.length === 1}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -142,23 +167,9 @@ export function CourseMajorSelector({
   onUniversalChange: (universal: boolean) => void;
   onMajorsChange: (majors: string[]) => void;
 }) {
-  const [query, setQuery] = useState("");
   const availableProgrammes = academicProgrammes.filter((programme) =>
     selectedLevels.some((level) => programme.levels.includes(level as AcademicLevel)),
   );
-  const normalizedQuery = query.trim().toLowerCase();
-  const matchingProgrammes = availableProgrammes.filter(
-    (programme) =>
-      !normalizedQuery ||
-      programme.code.toLowerCase().includes(normalizedQuery) ||
-      programme.name.toLowerCase().includes(normalizedQuery),
-  );
-  const toggleMajor = (code: string) => {
-    const next = selectedMajors.includes(code)
-      ? selectedMajors.filter((major) => major !== code)
-      : [...selectedMajors, code];
-    if (next.length > 0) onMajorsChange(next);
-  };
 
   return (
     <div className="course-audience-picker">
@@ -171,31 +182,46 @@ export function CourseMajorSelector({
         All majors in selected levels
       </label>
       {!universal && (
-        <input
-          type="search"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Type a major name or code"
-          aria-label="Search majors"
-          style={{ minHeight: "34px", padding: "6px 9px" }}
-        />
+        <select
+          value=""
+          onChange={(event) => {
+            const code = event.target.value;
+            if (code && !selectedMajors.includes(code)) onMajorsChange([...selectedMajors, code]);
+          }}
+          aria-label="Add a major"
+        >
+          <option value="">Add a major</option>
+          {availableProgrammes
+            .filter((programme) => !selectedMajors.includes(programme.code))
+            .map((programme) => (
+              <option key={programme.code} value={programme.code}>
+                {programme.name} ({programme.code})
+              </option>
+            ))}
+        </select>
       )}
-      <div className="course-audience-options">
-        {matchingProgrammes.map((programme) => (
-            <label key={programme.code} title={programme.name}>
-              <input
-                type="checkbox"
-                checked={universal || selectedMajors.includes(programme.code)}
-                disabled={universal}
-                onChange={() => toggleMajor(programme.code)}
-              />
-              {programme.code}
-            </label>
-          ))}
-        {!universal && matchingProgrammes.length === 0 && (
-          <span className="course-audience-empty">No matching majors for these levels.</span>
-        )}
-      </div>
+      {!universal && selectedMajors.length > 0 && (
+        <div className="course-selection-chips">
+          {selectedMajors.map((code) => {
+            const programme = availableProgrammes.find((item) => item.code === code);
+            return (
+              <span key={code} className="course-selection-chip">
+                {programme?.name ?? code} ({code})
+                <button
+                  type="button"
+                  aria-label={`Remove ${code}`}
+                  onClick={() =>
+                    onMajorsChange(selectedMajors.filter((selected) => selected !== code))
+                  }
+                  disabled={selectedMajors.length === 1}
+                >
+                  ×
+                </button>
+              </span>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -504,6 +530,9 @@ export default function CourseSpreadsheetManager({
   setCourses,
   academicProgrammes,
   electiveTracks,
+  studentPopulationRecords,
+  academicYear,
+  currentSemester,
   rooms = [],
   setRooms,
   events,
@@ -578,13 +607,33 @@ export default function CourseSpreadsheetManager({
     totalScheduledPeriods: 3,
     credits: 0,
     faculty: facultyMembers[0]?.name || "Unassigned",
-    roomRequirement: "",
     groupLecturers: {},
     enrollment: 0,
     scheduled: true,
     notes: "",
   });
   const [isAddingRow, setIsAddingRow] = useState(false);
+  const newCourseEnrollmentPlan = calculateCourseEnrollmentPlan(
+    {
+      ...newRowDraft,
+      code: newRowDraft.code || "DRAFT",
+      title: newRowDraft.title || "Draft course",
+      department: newRowDraft.department || "Unassigned",
+      credits: 0,
+      lectureHours: newRowDraft.lectureHours ?? 3,
+      labHours: 0,
+      enrollment: 0,
+      faculty: newRowDraft.faculty || "Unassigned",
+      requiresSplit: false,
+      examPaperStatus: "Draft",
+    } as CourseData,
+    academicProgrammes,
+    electiveTracks,
+    studentPopulationRecords,
+    rooms,
+    academicYear,
+    currentSemester === "Semester 1" ? 1 : 2,
+  );
 
   // Lecturer management state (Add / Edit / Delete stored in facultyMembers)
   const [isAddingLecturer, setIsAddingLecturer] = useState(false);
@@ -882,7 +931,6 @@ export default function CourseSpreadsheetManager({
       weeklySessionHours: deriveSessionDistribution(totalHours),
       enrollment: 0,
       faculty: newRowDraft.faculty?.trim() || "Unassigned",
-      roomRequirement: newRowDraft.roomRequirement?.trim() || undefined,
       groupLecturers: newRowDraft.groupLecturers,
       requiresSplit: false,
       groupAllocation: undefined,
@@ -911,7 +959,6 @@ export default function CourseSpreadsheetManager({
       totalScheduledPeriods: 3,
       credits: 0,
       faculty: facultyMembers[0]?.name || "Unassigned",
-      roomRequirement: "",
       groupLecturers: {},
       enrollment: 0,
       scheduled: true,
@@ -1060,7 +1107,6 @@ export default function CourseSpreadsheetManager({
         "Credits",
         "Students",
         "Teachers",
-        "Room Requirement",
         "Group A Lecturers",
         "Group B Lecturers",
       ],
@@ -1128,7 +1174,6 @@ export default function CourseSpreadsheetManager({
           c.credits,
           c.enrollment,
           c.faculty,
-          c.roomRequirement || "",
           c.groupLecturers?.["Group A"]?.join("; ") || "",
           c.groupLecturers?.["Group B"]?.join("; ") || "",
         ];
@@ -1483,7 +1528,7 @@ export default function CourseSpreadsheetManager({
                   </div>
                 )}
                 <div className="course-audience-field">
-                  <label>Levels taught together</label>
+                  <label>Academic level</label>
                   <CourseLevelSelector
                     selectedLevels={getCourseLevels(newRowDraft)}
                     onChange={(levels) =>
@@ -1504,59 +1549,56 @@ export default function CourseSpreadsheetManager({
                     }
                   />
                 </div>
-                <div className="course-audience-field">
-                  <label>Lecturers</label>
-                  <FacultySearchPicker
-                    selectedNames={getLecturerNames(newRowDraft.faculty)}
-                    facultyMembers={facultyMembers}
-                    onChange={(names) =>
-                      setNewRowDraft((p) => ({ ...p, faculty: names.join("; ") || "Unassigned" }))
-                    }
-                  />
-                </div>
-                <div className="course-audience-field">
-                  <label>Group A Lecturers (optional)</label>
-                  <FacultySearchPicker
-                    selectedNames={newRowDraft.groupLecturers?.["Group A"] ?? []}
-                    facultyMembers={facultyMembers}
-                    onChange={(names) =>
-                      setNewRowDraft((p) => ({
-                        ...p,
-                        groupLecturers: {
-                          ...p.groupLecturers,
-                          "Group A": names,
-                        },
-                      }))
-                    }
-                  />
-                </div>
-                <div className="course-audience-field">
-                  <label>Group B Lecturers (optional)</label>
-                  <FacultySearchPicker
-                    selectedNames={newRowDraft.groupLecturers?.["Group B"] ?? []}
-                    facultyMembers={facultyMembers}
-                    onChange={(names) =>
-                      setNewRowDraft((p) => ({
-                        ...p,
-                        groupLecturers: {
-                          ...p.groupLecturers,
-                          "Group B": names,
-                        },
-                      }))
-                    }
-                  />
-                </div>
-                <div>
-                  <label>Classroom Requirement</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Computing, Robotics, or leave blank"
-                    value={newRowDraft.roomRequirement ?? ""}
-                    onChange={(e) =>
-                      setNewRowDraft((p) => ({ ...p, roomRequirement: e.target.value }))
-                    }
-                  />
-                </div>
+                {newCourseEnrollmentPlan.requiresSplit ? (
+                  <>
+                    <div className="course-audience-field">
+                      <label>Group A Lecturers</label>
+                      <FacultySearchPicker
+                        selectedNames={newRowDraft.groupLecturers?.["Group A"] ?? []}
+                        facultyMembers={facultyMembers}
+                        onChange={(names) =>
+                          setNewRowDraft((p) => ({
+                            ...p,
+                            groupLecturers: { ...p.groupLecturers, "Group A": names },
+                          }))
+                        }
+                      />
+                    </div>
+                    <div className="course-audience-field">
+                      <label>Group B Lecturers</label>
+                      <FacultySearchPicker
+                        selectedNames={newRowDraft.groupLecturers?.["Group B"] ?? []}
+                        facultyMembers={facultyMembers}
+                        onChange={(names) =>
+                          setNewRowDraft((p) => ({
+                            ...p,
+                            groupLecturers: { ...p.groupLecturers, "Group B": names },
+                          }))
+                        }
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div className="course-audience-field">
+                    <label>Course Lecturer</label>
+                    <FacultySearchPicker
+                      selectedNames={getLecturerNames(newRowDraft.faculty)}
+                      facultyMembers={facultyMembers}
+                      onChange={(names) =>
+                        setNewRowDraft((p) => ({
+                          ...p,
+                          faculty: names.join("; ") || "Unassigned",
+                        }))
+                      }
+                    />
+                  </div>
+                )}
+                {!newCourseEnrollmentPlan.groupingPossible && (
+                  <p className="course-enrollment-warning">
+                    A valid two-group arrangement cannot be made with the available classroom
+                    capacities.
+                  </p>
+                )}
                 <div className="course-audience-field course-audience-field--wide">
                   <label>Majors taking this course</label>
                   <CourseMajorSelector
@@ -1634,6 +1676,15 @@ export default function CourseSpreadsheetManager({
                 const levels = getCourseLevels(c);
                 const perSec = c.lectureHours + c.labHours;
                 const splitStr = deriveSessionDistribution(perSec).join("+");
+                const enrollmentPlan = calculateCourseEnrollmentPlan(
+                  c,
+                  academicProgrammes,
+                  electiveTracks,
+                  studentPopulationRecords,
+                  rooms,
+                  academicYear,
+                  currentSemester === "Semester 1" ? 1 : 2,
+                );
 
                 return (
                   <article
@@ -1785,7 +1836,7 @@ export default function CourseSpreadsheetManager({
                           </div>
                           <div className="course-list-edit__grid">
                             <div className="course-audience-field">
-                              <span>Levels taught together</span>
+                              <span>Academic level</span>
                               <CourseLevelSelector
                                 selectedLevels={levels}
                                 onChange={(nextLevels) =>
@@ -1841,60 +1892,59 @@ export default function CourseSpreadsheetManager({
                                 }
                               />
                             </label>
-                            <div className="course-audience-field">
-                              <span>Course lecturers</span>
-                              <FacultySearchPicker
-                                selectedNames={getLecturerNames(c.faculty)}
-                                facultyMembers={facultyMembers}
-                                onChange={(names) =>
-                                  handleCellChange(
-                                    c.code,
-                                    "faculty",
-                                    names.join("; ") || "Unassigned",
-                                  )
-                                }
-                              />
-                            </div>
-                            <div className="course-audience-field">
-                              <span>Group A lecturers (optional)</span>
-                              <FacultySearchPicker
-                                selectedNames={c.groupLecturers?.["Group A"] ?? []}
-                                facultyMembers={facultyMembers}
-                                onChange={(names) =>
-                                  handleCellChange(c.code, "groupLecturers", {
-                                    ...c.groupLecturers,
-                                    "Group A": names,
-                                  })
-                                }
-                              />
-                            </div>
-                            <div className="course-audience-field">
-                              <span>Group B lecturers (optional)</span>
-                              <FacultySearchPicker
-                                selectedNames={c.groupLecturers?.["Group B"] ?? []}
-                                facultyMembers={facultyMembers}
-                                onChange={(names) =>
-                                  handleCellChange(c.code, "groupLecturers", {
-                                    ...c.groupLecturers,
-                                    "Group B": names,
-                                  })
-                                }
-                              />
-                            </div>
+                            {enrollmentPlan.requiresSplit ? (
+                              <>
+                                <div className="course-audience-field">
+                                  <span>Group A lecturers</span>
+                                  <FacultySearchPicker
+                                    selectedNames={c.groupLecturers?.["Group A"] ?? []}
+                                    facultyMembers={facultyMembers}
+                                    onChange={(names) =>
+                                      handleCellChange(c.code, "groupLecturers", {
+                                        ...c.groupLecturers,
+                                        "Group A": names,
+                                      })
+                                    }
+                                  />
+                                </div>
+                                <div className="course-audience-field">
+                                  <span>Group B lecturers</span>
+                                  <FacultySearchPicker
+                                    selectedNames={c.groupLecturers?.["Group B"] ?? []}
+                                    facultyMembers={facultyMembers}
+                                    onChange={(names) =>
+                                      handleCellChange(c.code, "groupLecturers", {
+                                        ...c.groupLecturers,
+                                        "Group B": names,
+                                      })
+                                    }
+                                  />
+                                </div>
+                              </>
+                            ) : (
+                              <div className="course-audience-field">
+                                <span>Course lecturer</span>
+                                <FacultySearchPicker
+                                  selectedNames={getLecturerNames(c.faculty)}
+                                  facultyMembers={facultyMembers}
+                                  onChange={(names) =>
+                                    handleCellChange(
+                                      c.code,
+                                      "faculty",
+                                      names.join("; ") || "Unassigned",
+                                    )
+                                  }
+                                />
+                              </div>
+                            )}
                           </div>
+                          {!enrollmentPlan.groupingPossible && (
+                            <p className="course-enrollment-warning">
+                              A valid two-group arrangement cannot be made with the available
+                              classroom capacities.
+                            </p>
+                          )}
                         </section>
-
-                        <label>
-                          <span>Classroom requirement</span>
-                          <input
-                            type="text"
-                            value={c.roomRequirement ?? ""}
-                            placeholder="For example: Computing, Robotics, or leave blank"
-                            onChange={(e) =>
-                              handleCellChange(c.code, "roomRequirement", e.target.value)
-                            }
-                          />
-                        </label>
                       </div>
                     )}
                   </article>

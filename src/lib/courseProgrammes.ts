@@ -1,4 +1,4 @@
-import { ACADEMIC_PROGRAMMES } from "./academicProgrammes";
+import { ACADEMIC_PROGRAMMES } from "./academicProgrammes.ts";
 
 const majorAliases: Record<string, string> = {
   BME: "BE",

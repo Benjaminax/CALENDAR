@@ -17,6 +17,7 @@ import {
 } from "../src/lib/academicPopulations.ts";
 import { partitionMajorEnrollments } from "../src/lib/majorGrouping.ts";
 import { deriveSessionDistribution } from "../src/lib/sessionDistribution.ts";
+import { calculateCourseEnrollmentPlan } from "../src/lib/courseEnrollment.ts";
 import {
   approveTimetable,
   invalidateTimetableApproval,
@@ -146,6 +147,48 @@ test("major groups remain indivisible while balancing within classroom capacity"
     ),
     null,
   );
+});
+
+test("course enrollment plan derives split staffing from populations and room capacity", () => {
+  let populations = setProgrammeLevelPopulation([], "2026/27", 1, "CS", "300", 45);
+  populations = setProgrammeLevelPopulation(populations, "2026/27", 1, "IT", "300", 30);
+  populations = setProgrammeLevelPopulation(populations, "2026/27", 1, "CE", "300", 20);
+  const course = {
+    code: "SE300",
+    title: "Software Engineering",
+    department: "Informatics",
+    semester: 1,
+    isCore: true,
+    level: "300",
+    levels: ["300"],
+    programmes: "BSC-CS, BSC-IT, BSC-CE",
+    credits: 0,
+    lectureHours: 3,
+    labHours: 0,
+    enrollment: 0,
+    faculty: "Lecturer One",
+    requiresSplit: false,
+    examPaperStatus: "Draft",
+  };
+  const programmes = [
+    { code: "CS", name: "Computer Science", department: "Computational Sciences", degreeType: "BSC", levels: ["300"], studentCounts: { "300": 45 } },
+    { code: "IT", name: "Information Technology", department: "Informatics", degreeType: "BSC", levels: ["300"], studentCounts: { "300": 30 } },
+    { code: "CE", name: "Computer Engineering", department: "Engineering", degreeType: "BSC", levels: ["300"], studentCounts: { "300": 20 } },
+  ];
+  const plan = calculateCourseEnrollmentPlan(
+    course,
+    programmes,
+    [],
+    populations,
+    [createRoom("A101", { capacity: 50 })],
+    "2026/27",
+    1,
+  );
+
+  assert.equal(plan.total, 95);
+  assert.equal(plan.requiresSplit, true);
+  assert.deepEqual(plan.groupA, ["CS"]);
+  assert.deepEqual(plan.groupB, ["CE", "IT"]);
 });
 
 test("room assignment categories enforce specialization and optional general use", () => {

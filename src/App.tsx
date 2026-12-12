@@ -22,6 +22,7 @@ import {
 } from "./lib/courseProgrammes";
 import { repairDemoSchedule } from "./lib/demoScheduleRepair";
 import { deriveSessionDistribution } from "./lib/sessionDistribution";
+import { calculateCourseEnrollmentPlan } from "./lib/courseEnrollment";
 import {
   approveTimetable,
   invalidateTimetableApproval,
@@ -3608,10 +3609,39 @@ function AdminPortal({
     programmes: string;
     electiveTrack: string;
     weeklyHours: number;
-    roomRequirement: string;
     groupLecturers: Partial<Record<"Group A" | "Group B", string[]>>;
     semester: "1" | "2";
   } | null>(null);
+  const courseEditEnrollmentPlan = useMemo(() => {
+    if (!courseEdit) return null;
+    return calculateCourseEnrollmentPlan(
+      {
+        ...courseEdit.course,
+        isCore: courseEdit.isCore,
+        level: courseEdit.levels[0],
+        levels: courseEdit.levels,
+        programmes: courseEdit.programmes,
+        universal: courseEdit.universal,
+        electiveTrack: courseEdit.electiveTrack,
+        lectureHours: courseEdit.weeklyHours,
+        labHours: 0,
+      },
+      academicProgrammes,
+      safeElectiveTracks,
+      studentPopulationRecords,
+      rooms,
+      academicYear,
+      currentSemester === "Semester 1" ? 1 : 2,
+    );
+  }, [
+    academicProgrammes,
+    academicYear,
+    courseEdit,
+    currentSemester,
+    rooms,
+    safeElectiveTracks,
+    studentPopulationRecords,
+  ]);
   const [courseSearch, setCourseSearch] = useState("");
   const [editingLecturerCode, setEditingLecturerCode] = useState<string | null>(null);
   const [lecturerDraft, setLecturerDraft] = useState("");
@@ -4449,7 +4479,6 @@ function AdminPortal({
       programmes: course.programmes ?? "",
       electiveTrack: assignedTrack?.name ?? course.electiveTrack ?? "",
       weeklyHours: course.lectureHours + course.labHours,
-      roomRequirement: course.roomRequirement ?? "",
       groupLecturers: course.groupLecturers ?? {},
       semester: semester === 1 ? "1" : "2",
     });
@@ -4618,7 +4647,6 @@ function AdminPortal({
             sessionSplit: deriveSessionDistribution(courseEdit.weeklyHours).join("+"),
             totalScheduledPeriods: courseEdit.weeklyHours,
             sections: 1,
-            roomRequirement: courseEdit.roomRequirement.trim() || undefined,
             groupLecturers: courseEdit.groupLecturers,
           }
         : course;
@@ -6345,6 +6373,9 @@ function AdminPortal({
                 setCourses={setCourses}
                 academicProgrammes={academicProgrammes}
                 electiveTracks={safeElectiveTracks}
+                studentPopulationRecords={studentPopulationRecords}
+                academicYear={academicYear}
+                currentSemester={safeCurrentSemester}
                 rooms={rooms}
                 setRooms={setRooms}
                 events={events}
@@ -7789,7 +7820,7 @@ function AdminPortal({
                     <span className="course-update-form__eyebrow">Academic association</span>
                     <div className="course-update-form__grid">
                       <div className="course-update-form__wide">
-                        <span>Levels taught together</span>
+                        <span>Academic level</span>
                         <CourseLevelSelector
                           selectedLevels={courseEdit.levels}
                           onChange={(levels) =>
@@ -7873,80 +7904,78 @@ function AdminPortal({
                   </div>
 
                   <div className="course-update-form__section">
-                    <span className="course-update-form__eyebrow">Lecturers and classroom</span>
+                    <span className="course-update-form__eyebrow">Lecturers</span>
                     <div className="course-update-form__grid">
-                      <div className="course-update-form__wide">
-                        <span>Lecturers assigned to the course</span>
-                        <FacultySearchPicker
-                          selectedNames={courseEdit.faculty
-                            .split(/[;,]/)
-                            .map((name) => name.trim())
-                            .filter(Boolean)}
-                          facultyMembers={faculty}
-                          onChange={(names) =>
-                            setCourseEdit((current) =>
-                              current
-                                ? { ...current, faculty: names.join("; ") || "Unassigned" }
-                                : current,
-                            )
-                          }
-                        />
-                      </div>
-                      <div>
-                        <span>Group A lecturers (optional)</span>
-                        <FacultySearchPicker
-                          selectedNames={courseEdit.groupLecturers["Group A"] ?? []}
-                          facultyMembers={faculty}
-                          onChange={(names) =>
-                            setCourseEdit((current) =>
-                              current
-                                ? {
-                                    ...current,
-                                    groupLecturers: {
-                                      ...current.groupLecturers,
-                                      "Group A": names,
-                                    },
-                                  }
-                                : current,
-                            )
-                          }
-                        />
-                      </div>
-                      <div>
-                        <span>Group B lecturers (optional)</span>
-                        <FacultySearchPicker
-                          selectedNames={courseEdit.groupLecturers["Group B"] ?? []}
-                          facultyMembers={faculty}
-                          onChange={(names) =>
-                            setCourseEdit((current) =>
-                              current
-                                ? {
-                                    ...current,
-                                    groupLecturers: {
-                                      ...current.groupLecturers,
-                                      "Group B": names,
-                                    },
-                                  }
-                                : current,
-                            )
-                          }
-                        />
-                      </div>
-                      <label className="course-update-form__wide">
-                        <span>Classroom requirement</span>
-                        <input
-                          value={courseEdit.roomRequirement}
-                          onChange={(event) =>
-                            setCourseEdit((current) =>
-                              current
-                                ? { ...current, roomRequirement: event.target.value }
-                                : current,
-                            )
-                          }
-                          placeholder="For example: Computing, Robotics, or leave blank"
-                        />
-                      </label>
+                      {courseEditEnrollmentPlan?.requiresSplit ? (
+                        <>
+                          <div>
+                            <span>Group A lecturers</span>
+                            <FacultySearchPicker
+                              selectedNames={courseEdit.groupLecturers["Group A"] ?? []}
+                              facultyMembers={faculty}
+                              onChange={(names) =>
+                                setCourseEdit((current) =>
+                                  current
+                                    ? {
+                                        ...current,
+                                        groupLecturers: {
+                                          ...current.groupLecturers,
+                                          "Group A": names,
+                                        },
+                                      }
+                                    : current,
+                                )
+                              }
+                            />
+                          </div>
+                          <div>
+                            <span>Group B lecturers</span>
+                            <FacultySearchPicker
+                              selectedNames={courseEdit.groupLecturers["Group B"] ?? []}
+                              facultyMembers={faculty}
+                              onChange={(names) =>
+                                setCourseEdit((current) =>
+                                  current
+                                    ? {
+                                        ...current,
+                                        groupLecturers: {
+                                          ...current.groupLecturers,
+                                          "Group B": names,
+                                        },
+                                      }
+                                    : current,
+                                )
+                              }
+                            />
+                          </div>
+                        </>
+                      ) : (
+                        <div className="course-update-form__wide">
+                          <span>Course lecturer</span>
+                          <FacultySearchPicker
+                            selectedNames={courseEdit.faculty
+                              .split(/[;,]/)
+                              .map((name) => name.trim())
+                              .filter(Boolean)}
+                            facultyMembers={faculty}
+                            onChange={(names) =>
+                              setCourseEdit((current) =>
+                                current
+                                  ? { ...current, faculty: names.join("; ") || "Unassigned" }
+                                  : current,
+                              )
+                            }
+                          />
+                        </div>
+                      )}
                     </div>
+                    {courseEditEnrollmentPlan &&
+                      !courseEditEnrollmentPlan.groupingPossible && (
+                        <p className="course-update-form__hint">
+                          A valid two-group arrangement cannot be made with the available classroom
+                          capacities.
+                        </p>
+                      )}
                   </div>
 
                   <div className="course-update-form__summary">
