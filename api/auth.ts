@@ -1,5 +1,5 @@
 import { metric } from "@vercel/functions";
-import { handleAuthRequest, WorkspaceAuthError } from "./workspace";
+import { handleAuthRequest, WorkspaceAuthError } from "./workspace.js";
 
 export default async function handler(req: any, res: any) {
   const startedAt = performance.now();
