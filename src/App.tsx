@@ -3288,34 +3288,41 @@ function PortalChooser({ onSelect }: { onSelect: (route: PortalRoute) => void })
   );
 }
 
-function StudentWorkspaceStatus({
-  loading,
+function StudentWorkspaceNotice({
+  status,
   onRetry,
-  onBack,
 }: {
-  loading: boolean;
+  status: "checking" | "connected" | "local" | "error";
   onRetry: () => void;
-  onBack: () => void;
 }) {
+  if (status === "connected") return null;
+
+  const loading = status !== "error";
+
   return (
-    <main className="portal-data-state" role="status" aria-live="polite">
-      <UniversityLogo className="portal-selector-logo" />
-      <p className="eyebrow">STUDENT PORTAL</p>
-      <h1>{loading ? "Loading the published timetable" : "Timetable unavailable"}</h1>
-      <p>
+    <div
+      className="operations"
+      role={loading ? "status" : "alert"}
+      aria-live={loading ? "polite" : "assertive"}
+      style={{
+        margin: "16px 0",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: "12px",
+      }}
+    >
+      <span>
         {loading
-          ? "Please wait while we load the latest schedule."
-          : "The published schedule could not be loaded. Please try again."}
-      </p>
+          ? "Loading the latest timetable and course information. You can continue using the portal."
+          : "The live workspace is unavailable. Showing locally available course information."}
+      </span>
       {!loading && (
-        <button type="button" className="portal-selector-primary" onClick={onRetry}>
-          Try again
+        <button type="button" className="spreadsheet-btn" onClick={onRetry}>
+          Retry sync
         </button>
       )}
-      <button type="button" className="portal-back-link" onClick={onBack}>
-        Back to portal selection
-      </button>
-    </main>
+    </div>
   );
 }
 
@@ -9163,6 +9170,8 @@ function StudentPortal({
   events,
   rooms,
   courses,
+  cloudStatus,
+  onRetryCloudWorkspace,
   academicProgrammes,
   trackElectiveCourses,
   electiveTracks,
@@ -9179,6 +9188,8 @@ function StudentPortal({
   events: TimetableEvent[];
   rooms: RoomFacility[];
   courses: CourseData[];
+  cloudStatus: "checking" | "connected" | "local" | "error";
+  onRetryCloudWorkspace: () => void;
   academicProgrammes: AcademicProgrammeRecord[];
   trackElectiveCourses: CourseData[];
   electiveTracks: ElectiveTrack[];
@@ -9617,6 +9628,8 @@ function StudentPortal({
       />
 
       <div key={animKey} className={`portal-content page-slide page-slide--${direction}`}>
+        <StudentWorkspaceNotice status={cloudStatus} onRetry={onRetryCloudWorkspace} />
+
         {/* =========================================================================
             STUDENT TAB 1: HOME (RADAR + GHANA HOLIDAYS + ACADEMIC STANDING)
             ========================================================================= */}
@@ -11113,21 +11126,13 @@ export default function App() {
   }
 
   if (route === "student") {
-    if (cloudStatus !== "connected") {
-      return (
-        <StudentWorkspaceStatus
-          loading={cloudStatus === "checking" || cloudStatus === "local"}
-          onRetry={() => setWorkspaceLoadVersion((version) => version + 1)}
-          onBack={() => navigateToRoute("home")}
-        />
-      );
-    }
-
     return (
       <StudentPortal
         events={events}
         rooms={rooms}
         courses={courses}
+        cloudStatus={cloudStatus}
+        onRetryCloudWorkspace={() => setWorkspaceLoadVersion((version) => version + 1)}
         academicProgrammes={academicProgrammes}
         trackElectiveCourses={trackElectiveCourses}
         electiveTracks={electiveTracks}
