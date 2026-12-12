@@ -6384,6 +6384,7 @@ function AdminPortal({
                 courses={courses}
                 setCourses={setCourses}
                 academicProgrammes={academicProgrammes}
+                electiveTracks={safeElectiveTracks}
                 rooms={rooms}
                 setRooms={setRooms}
                 events={events}

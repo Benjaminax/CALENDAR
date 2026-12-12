@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import RoomFacilityManager from "./RoomFacilityManager";
 import type {
   CourseData,
+  ElectiveTrack,
   FacultyMember,
   RoomFacility,
   TimetableEvent,
@@ -25,6 +26,7 @@ interface CourseSpreadsheetManagerProps {
   courses: CourseData[];
   setCourses: React.Dispatch<React.SetStateAction<CourseData[]>>;
   academicProgrammes: AcademicProgrammeRecord[];
+  electiveTracks: ElectiveTrack[];
   rooms?: RoomFacility[];
   setRooms?: React.Dispatch<React.SetStateAction<RoomFacility[]>>;
   events: TimetableEvent[];
@@ -501,6 +503,7 @@ export default function CourseSpreadsheetManager({
   courses,
   setCourses,
   academicProgrammes,
+  electiveTracks,
   rooms = [],
   setRooms,
   events,
@@ -1716,162 +1719,248 @@ export default function CourseSpreadsheetManager({
                     </div>
 
                     {isEditing && (
-                      <div className="course-list-edit-grid">
-                        <label>
-                          <span>Course Name</span>
-                          <input
-                            type="text"
-                            value={c.title}
-                            onChange={(e) => handleCellChange(c.code, "title", e.target.value)}
-                          />
-                        </label>
-                        <label>
-                          <span>Semester</span>
-                          <select
-                            value={c.semester === 2 ? "2" : "1"}
-                            onChange={(e) =>
-                              handleCellChange(c.code, "semester", e.target.value === "2" ? 2 : 1)
-                            }
-                          >
-                            <option value="1">Semester 1</option>
-                            <option value="2">Semester 2</option>
-                          </select>
-                        </label>
-                        <label>
-                          <span>Core / Elective</span>
-                          <select
-                            value={c.isCore === false ? "Elective" : "Core"}
-                            onChange={(e) =>
-                              handleCellChange(c.code, "isCore", e.target.value === "Core")
-                            }
-                          >
-                            <option value="Core">Core</option>
-                            <option value="Elective">Elective</option>
-                          </select>
-                        </label>
-                        <div className="course-audience-field">
-                          <span>Levels taught together</span>
-                          <CourseLevelSelector
-                            selectedLevels={levels}
-                            onChange={(nextLevels) => handleCourseLevelsChange(c.code, nextLevels)}
-                          />
-                        </div>
-                        <div className="course-audience-field">
-                          <span>Lecturers</span>
-                          <FacultySearchPicker
-                            selectedNames={getLecturerNames(c.faculty)}
-                            facultyMembers={facultyMembers}
-                            onChange={(names) =>
-                              handleCellChange(c.code, "faculty", names.join("; ") || "Unassigned")
-                            }
-                          />
-                        </div>
-                        <div className="course-audience-field">
-                          <span>Group A Lecturers</span>
-                          <FacultySearchPicker
-                            selectedNames={c.groupLecturers?.["Group A"] ?? []}
-                            facultyMembers={facultyMembers}
-                            onChange={(names) =>
-                              handleCellChange(c.code, "groupLecturers", {
-                                ...c.groupLecturers,
-                                "Group A": names,
-                              })
-                            }
-                          />
-                        </div>
-                        <div className="course-audience-field">
-                          <span>Group B Lecturers</span>
-                          <FacultySearchPicker
-                            selectedNames={c.groupLecturers?.["Group B"] ?? []}
-                            facultyMembers={facultyMembers}
-                            onChange={(names) =>
-                              handleCellChange(c.code, "groupLecturers", {
-                                ...c.groupLecturers,
-                                "Group B": names,
-                              })
-                            }
-                          />
-                        </div>
-                        <label>
-                          <span>Classroom Requirement</span>
-                          <input
-                            type="text"
-                            value={c.roomRequirement ?? ""}
-                            onChange={(e) =>
-                              handleCellChange(c.code, "roomRequirement", e.target.value)
-                            }
-                          />
-                        </label>
-                        <label>
-                          <span>Department</span>
-                          <select
-                            value={c.department}
-                            onChange={(e) => handleCellChange(c.code, "department", e.target.value)}
-                          >
-                            {departmentOptions.map((dept) => (
-                              <option key={dept} value={dept}>
-                                {dept}
-                              </option>
-                            ))}
-                            {!departmentOptions.includes(c.department) && (
-                              <option value={c.department}>{c.department}</option>
+                      <div className="course-list-edit">
+                        <section className="course-list-edit__section">
+                          <div className="course-list-edit__heading">
+                            <strong>Course details</strong>
+                            <span>Identify the course and when it is taught.</span>
+                          </div>
+                          <div className="course-list-edit__grid">
+                            <label>
+                              <span>Course name</span>
+                              <input
+                                type="text"
+                                value={c.title}
+                                onChange={(e) =>
+                                  handleCellChange(c.code, "title", e.target.value)
+                                }
+                              />
+                            </label>
+                            <label>
+                              <span>Semester</span>
+                              <select
+                                value={c.semester === 2 ? "2" : "1"}
+                                onChange={(e) =>
+                                  handleCellChange(
+                                    c.code,
+                                    "semester",
+                                    e.target.value === "2" ? 2 : 1,
+                                  )
+                                }
+                              >
+                                <option value="1">Semester 1</option>
+                                <option value="2">Semester 2</option>
+                              </select>
+                            </label>
+                            <label>
+                              <span>Course classification</span>
+                              <select
+                                value={c.isCore === false ? "Elective" : "Core"}
+                                onChange={(e) =>
+                                  handleCellChange(c.code, "isCore", e.target.value === "Core")
+                                }
+                              >
+                                <option value="Core">Core course</option>
+                                <option value="Elective">Elective course</option>
+                              </select>
+                            </label>
+                            {c.isCore === false && (
+                              <label>
+                                <span>Elective track</span>
+                                <select
+                                  value={c.electiveTrack ?? ""}
+                                  onChange={(e) =>
+                                    handleCellChange(c.code, "electiveTrack", e.target.value)
+                                  }
+                                >
+                                  <option value="">Select a track</option>
+                                  {electiveTracks
+                                    .filter((track) =>
+                                      c.universal ||
+                                      getCourseMajorCodes(c.programmes, c.universal).includes(
+                                        track.major,
+                                      ),
+                                    )
+                                    .map((track) => (
+                                      <option
+                                        key={`${track.major}-${track.name}`}
+                                        value={track.name}
+                                      >
+                                        {track.name} ({track.major})
+                                      </option>
+                                    ))}
+                                </select>
+                              </label>
                             )}
-                          </select>
-                        </label>
-                        <label>
-                          <span>Faculty</span>
-                          <select
-                            value={c.academicFaculty || ""}
-                            onChange={(e) =>
-                              handleCellChange(c.code, "academicFaculty", e.target.value)
-                            }
-                          >
-                            <option value="">—</option>
-                            {ACADEMIC_FACULTY_OPTIONS.map((fac) => (
-                              <option key={fac} value={fac}>
-                                {fac}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <div className="course-audience-field course-audience-field--wide">
-                          <span>Majors taking this course</span>
-                          <CourseMajorSelector
-                            universal={Boolean(c.universal) || !c.programmes?.trim()}
-                            selectedMajors={getSelectedCourseMajors(c, academicProgrammes)}
-                            selectedLevels={getCourseLevels(c)}
-                            academicProgrammes={academicProgrammes}
-                            onUniversalChange={(universal) =>
-                              handleCourseAudienceChange(
-                                c.code,
-                                universal,
-                                universal ? "" : c.programmes?.trim() || "BSC-CS",
-                              )
-                            }
-                            onMajorsChange={(majors) =>
-                              handleCourseAudienceChange(
-                                c.code,
-                                false,
-                                getProgrammeListValue(majors, academicProgrammes),
-                              )
-                            }
-                          />
+                          </div>
+                        </section>
+
+                        <section className="course-list-edit__section">
+                          <div className="course-list-edit__heading">
+                            <strong>Academic association</strong>
+                            <span>Select the levels and majors that take this course.</span>
+                          </div>
+                          <div className="course-list-edit__grid">
+                            <div className="course-audience-field">
+                              <span>Levels taught together</span>
+                              <CourseLevelSelector
+                                selectedLevels={levels}
+                                onChange={(nextLevels) =>
+                                  handleCourseLevelsChange(c.code, nextLevels)
+                                }
+                              />
+                            </div>
+                            <div className="course-audience-field course-audience-field--wide">
+                              <span>Majors taking this course</span>
+                              <CourseMajorSelector
+                                universal={Boolean(c.universal) || !c.programmes?.trim()}
+                                selectedMajors={getSelectedCourseMajors(c, academicProgrammes)}
+                                selectedLevels={getCourseLevels(c)}
+                                academicProgrammes={academicProgrammes}
+                                onUniversalChange={(universal) =>
+                                  handleCourseAudienceChange(
+                                    c.code,
+                                    universal,
+                                    universal ? "" : c.programmes?.trim() || "BSC-CS",
+                                  )
+                                }
+                                onMajorsChange={(majors) =>
+                                  handleCourseAudienceChange(
+                                    c.code,
+                                    false,
+                                    getProgrammeListValue(majors, academicProgrammes),
+                                  )
+                                }
+                              />
+                            </div>
+                          </div>
+                        </section>
+
+                        <section className="course-list-edit__section">
+                          <div className="course-list-edit__heading">
+                            <strong>Teaching and staffing</strong>
+                            <span>Periods are calculated; lecturer assignments remain editable.</span>
+                          </div>
+                          <div className="course-list-edit__grid">
+                            <label>
+                              <span>Teaching periods per week</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={9}
+                                value={perSec}
+                                onChange={(e) =>
+                                  handleCellChange(
+                                    c.code,
+                                    "lectureHours",
+                                    Math.max(0, Number(e.target.value) - c.labHours),
+                                  )
+                                }
+                              />
+                            </label>
+                            <div className="course-audience-field">
+                              <span>Course lecturers</span>
+                              <FacultySearchPicker
+                                selectedNames={getLecturerNames(c.faculty)}
+                                facultyMembers={facultyMembers}
+                                onChange={(names) =>
+                                  handleCellChange(
+                                    c.code,
+                                    "faculty",
+                                    names.join("; ") || "Unassigned",
+                                  )
+                                }
+                              />
+                            </div>
+                            <div className="course-audience-field">
+                              <span>Group A lecturers (optional)</span>
+                              <FacultySearchPicker
+                                selectedNames={c.groupLecturers?.["Group A"] ?? []}
+                                facultyMembers={facultyMembers}
+                                onChange={(names) =>
+                                  handleCellChange(c.code, "groupLecturers", {
+                                    ...c.groupLecturers,
+                                    "Group A": names,
+                                  })
+                                }
+                              />
+                            </div>
+                            <div className="course-audience-field">
+                              <span>Group B lecturers (optional)</span>
+                              <FacultySearchPicker
+                                selectedNames={c.groupLecturers?.["Group B"] ?? []}
+                                facultyMembers={facultyMembers}
+                                onChange={(names) =>
+                                  handleCellChange(c.code, "groupLecturers", {
+                                    ...c.groupLecturers,
+                                    "Group B": names,
+                                  })
+                                }
+                              />
+                            </div>
+                          </div>
+                        </section>
+
+                        <section className="course-list-edit__section">
+                          <div className="course-list-edit__heading">
+                            <strong>Classroom and administration</strong>
+                            <span>Specify any physical requirement and the owning department.</span>
+                          </div>
+                          <div className="course-list-edit__grid">
+                            <label>
+                              <span>Classroom requirement</span>
+                              <input
+                                type="text"
+                                value={c.roomRequirement ?? ""}
+                                placeholder="For example: Computing, Robotics, or leave blank"
+                                onChange={(e) =>
+                                  handleCellChange(c.code, "roomRequirement", e.target.value)
+                                }
+                              />
+                            </label>
+                            <label>
+                              <span>Department</span>
+                              <select
+                                value={c.department}
+                                onChange={(e) =>
+                                  handleCellChange(c.code, "department", e.target.value)
+                                }
+                              >
+                                {departmentOptions.map((dept) => (
+                                  <option key={dept} value={dept}>
+                                    {dept}
+                                  </option>
+                                ))}
+                                {!departmentOptions.includes(c.department) && (
+                                  <option value={c.department}>{c.department}</option>
+                                )}
+                              </select>
+                            </label>
+                            <label>
+                              <span>Faculty</span>
+                              <select
+                                value={c.academicFaculty || ""}
+                                onChange={(e) =>
+                                  handleCellChange(c.code, "academicFaculty", e.target.value)
+                                }
+                              >
+                                <option value="">—</option>
+                                {ACADEMIC_FACULTY_OPTIONS.map((fac) => (
+                                  <option key={fac} value={fac}>
+                                    {fac}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          </div>
+                        </section>
+
+                        <div className="course-list-edit__summary">
+                          <strong>Calculated automatically</strong>
+                          <span>{splitStr} session split</span>
+                          <span>Enrollment from current-term populations</span>
+                          <span>Group A/B only when classroom capacity requires it</span>
                         </div>
-                        <label>
-                          <span>Teaching Periods per Week</span>
-                          <input
-                            type="number"
-                            min={1}
-                            value={perSec}
-                            onChange={(e) =>
-                              handleCellChange(
-                                c.code,
-                                "lectureHours",
-                                Math.max(0, Number(e.target.value) - c.labHours),
-                              )
-                            }
-                          />
-                        </label>
                       </div>
                     )}
                   </article>

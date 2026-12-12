@@ -7502,16 +7502,45 @@ button:disabled {
   flex-shrink: 0;
 }
 
-.course-list-edit-grid {
+.course-list-edit {
   margin-top: 14px;
   padding-top: 14px;
   border-top: 1px solid #e5e7eb;
+  display: grid;
+  gap: 12px;
+}
+
+.course-list-edit__section {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid #e4e4e7;
+  border-radius: 10px;
+  background: #fafafa;
+}
+
+.course-list-edit__heading {
+  display: grid;
+  gap: 2px;
+}
+
+.course-list-edit__heading strong {
+  color: #18181b;
+  font-size: 12px;
+}
+
+.course-list-edit__heading span {
+  color: #71717a;
+  font-size: 11px;
+}
+
+.course-list-edit__grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px 12px;
 }
 
-.course-list-edit-grid label {
+.course-list-edit__grid label {
   display: grid;
   gap: 4px;
   font-size: 11px;
@@ -7519,8 +7548,8 @@ button:disabled {
   color: #52525b;
 }
 
-.course-list-edit-grid input,
-.course-list-edit-grid select {
+.course-list-edit__grid input,
+.course-list-edit__grid select {
   width: 100%;
   min-width: 0;
   padding: 7px 10px;
@@ -7530,6 +7559,22 @@ button:disabled {
   color: #111;
   background: #fff;
   box-sizing: border-box;
+}
+
+.course-list-edit__summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #f0fdf4;
+  color: #166534;
+  font-size: 11.5px;
+}
+
+.course-list-edit__summary strong {
+  flex-basis: 100%;
+  color: #14532d;
 }
 
 .course-audience-field {
@@ -7655,7 +7700,7 @@ button:disabled {
 }
 
 @media (max-width: 1024px) {
-  .course-list-edit-grid {
+  .course-list-edit__grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -7673,7 +7718,7 @@ button:disabled {
     flex: 1;
   }
 
-  .course-list-edit-grid {
+  .course-list-edit__grid {
     grid-template-columns: 1fr;
   }
 }
