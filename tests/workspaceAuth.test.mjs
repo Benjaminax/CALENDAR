@@ -4,6 +4,8 @@ import {
   mergeTeacherUnavailability,
   redactFacultyForRole,
   resolveWorkspaceIdentity,
+  resolveWorkspaceRequestIdentity,
+  sanitizePublicStudentWorkspace,
   WorkspaceAuthError,
 } from "../api/workspace.ts";
 
@@ -12,6 +14,62 @@ test("requires a bearer token before contacting Google", async () => {
     assert.ok(error instanceof WorkspaceAuthError);
     assert.equal(error.status, 401);
     return true;
+  });
+});
+
+test("allows an unauthenticated student read but still requires authentication for writes", async () => {
+  assert.deepEqual(await resolveWorkspaceRequestIdentity("GET", undefined), {
+    email: "",
+    role: "Student",
+  });
+
+  await assert.rejects(resolveWorkspaceRequestIdentity("PUT", undefined), (error) => {
+    assert.ok(error instanceof WorkspaceAuthError);
+    assert.equal(error.status, 401);
+    return true;
+  });
+});
+
+test("does not downgrade an invalid bearer token to public student access", async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => new Response("{}", { status: 401 });
+    await assert.rejects(resolveWorkspaceRequestIdentity("GET", "Bearer invalid"), (error) => {
+      assert.equal(error.status, 401);
+      return true;
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("public student data excludes staff records and administrative fields", () => {
+  const publicData = sanitizePublicStudentWorkspace({
+    courses: [{ code: "CS101", title: "Computing", notes: "Internal", examPaperStatus: "Draft" }],
+    rooms: [{ code: "R1", capacity: 40, internalNote: "Private" }],
+    events: [{ id: "e1", code: "CS101", person: "Lecturer", privateNote: "Private" }],
+    settings: {
+      academicYear: "2026/27",
+      uploadedSpreadsheets: { fileName: "staff.xlsx" },
+      timingTemplate: { startTime: "08:00", periodsPerDay: 9, internalNote: "Private" },
+      academicProgrammes: [
+        {
+          code: "CS",
+          name: "Computer Science",
+          levels: ["100"],
+          studentCounts: { "100": 48 },
+        },
+      ],
+    },
+  });
+
+  assert.deepEqual(publicData.courses, [{ code: "CS101", title: "Computing" }]);
+  assert.deepEqual(publicData.rooms, [{ code: "R1", capacity: 40 }]);
+  assert.deepEqual(publicData.events, [{ id: "e1", code: "CS101", person: "Lecturer" }]);
+  assert.deepEqual(publicData.settings, {
+    academicYear: "2026/27",
+    timingTemplate: { startTime: "08:00", periodsPerDay: 9 },
+    academicProgrammes: [{ code: "CS", name: "Computer Science", levels: ["100"] }],
   });
 });
 

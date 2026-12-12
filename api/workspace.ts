@@ -108,8 +108,130 @@ export async function resolveWorkspaceIdentity(
   return { email, role: await getRoleForEmail(email, client) };
 }
 
+export async function resolveWorkspaceRequestIdentity(
+  method: string,
+  authorization: string | undefined,
+): Promise<WorkspaceIdentity> {
+  if (method === "GET" && !authorization) {
+    return { email: "", role: "Student" };
+  }
+  return resolveWorkspaceIdentity(authorization);
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function pickRecordFields(value: unknown, fields: string[]): unknown {
+  if (!isRecord(value)) return value;
+  return Object.fromEntries(fields.flatMap((field) => (field in value ? [[field, value[field]]] : [])));
+}
+
+function pickRecordArrayFields(value: unknown, fields: string[]): unknown {
+  return Array.isArray(value)
+    ? value.filter(isRecord).map((record) => pickRecordFields(record, fields))
+    : value;
+}
+
+export function sanitizePublicStudentWorkspace(data: {
+  courses: unknown;
+  rooms: unknown;
+  events: unknown;
+  settings: unknown;
+}) {
+  const settings = isRecord(data.settings)
+    ? pickRecordFields(data.settings, [
+        "academicYear",
+        "currentSemester",
+        "saturdayEnabled",
+        "teachingWeeks",
+        "semesterStartDate",
+        "semesterEndDate",
+        "timingTemplate",
+      ])
+    : data.settings;
+  if (isRecord(data.settings) && isRecord(settings)) {
+    if (isRecord(data.settings.timingTemplate)) {
+      settings.timingTemplate = pickRecordFields(data.settings.timingTemplate, [
+        "startTime",
+        "periodsPerDay",
+        "periodDurationMinutes",
+        "breakMinutes",
+      ]);
+    } else {
+      delete settings.timingTemplate;
+    }
+    if (Array.isArray(data.settings.academicProgrammes)) {
+      settings.academicProgrammes = pickRecordArrayFields(data.settings.academicProgrammes, [
+        "code",
+        "catalogueId",
+        "name",
+        "department",
+        "degreeType",
+        "levels",
+      ]);
+    }
+  }
+
+  return {
+    courses: pickRecordArrayFields(data.courses, [
+      "code",
+      "title",
+      "department",
+      "academicFaculty",
+      "semester",
+      "isCore",
+      "level",
+      "levels",
+      "cohort",
+      "universal",
+      "programmes",
+      "credits",
+      "lectureHours",
+      "labHours",
+      "weeklySessionHours",
+      "electiveTrack",
+      "electiveMajor",
+      "electiveSemester",
+      "enrollment",
+      "faculty",
+      "requiresSplit",
+      "prerequisites",
+    ]),
+    rooms: pickRecordArrayFields(data.rooms, [
+      "code",
+      "building",
+      "capacity",
+      "type",
+      "specialized",
+      "specializedFor",
+      "features",
+      "status",
+    ]),
+    events: pickRecordArrayFields(data.events, [
+      "id",
+      "code",
+      "title",
+      "person",
+      "room",
+      "day",
+      "start",
+      "span",
+      "major",
+      "majors",
+      "level",
+      "levels",
+      "semester",
+      "group",
+      "cohort",
+      "enrollment",
+      "electiveTracks",
+      "isCore",
+      "onlineMeeting",
+      "type",
+    ]),
+    settings,
+  };
 }
 
 function isWorkspaceCollection(value: unknown): value is WorkspaceCollection {
@@ -216,7 +338,7 @@ export async function handleWorkspaceRequest(
 
   let identity: WorkspaceIdentity;
   try {
-    identity = await resolveWorkspaceIdentity(authorization);
+    identity = await resolveWorkspaceRequestIdentity(method, authorization);
   } catch (error) {
     if (error instanceof WorkspaceAuthError) {
       return { status: error.status, payload: { error: error.message } };
@@ -268,14 +390,16 @@ export async function handleWorkspaceRequest(
       events: getData("events"),
       settings: getData("settings"),
     };
-    data.faculty = redactFacultyForRole(data.faculty, identity);
+    const workspaceData =
+      method === "GET" && identity.role === "Student"
+        ? sanitizePublicStudentWorkspace(data)
+        : { ...data, faculty: redactFacultyForRole(data.faculty, identity) };
 
     return {
       status: 200,
       payload: {
         configured: true,
-        database: DB_NAME,
-        ...data,
+        ...workspaceData,
         revisions: Object.fromEntries(VALID_COLLECTIONS.map((name) => [name, getRevision(name)])),
       },
     };
@@ -381,6 +505,10 @@ export async function handleWorkspaceRequest(
 export default async function handler(req: any, res: any) {
   const startedAt = performance.now();
   let outcome = "error";
+  const access =
+    (req.method || "GET") === "GET" && !req.headers?.authorization
+      ? "public_student"
+      : "authenticated";
   try {
     const result = await handleWorkspaceRequest(
       req.method || "GET",
@@ -398,7 +526,7 @@ export default async function handler(req: any, res: any) {
       error: "Workspace database operation failed.",
     });
   } finally {
-    metric("workspace.requests", 1, { outcome });
-    metric("workspace.request_duration_ms", performance.now() - startedAt, { outcome });
+    metric("workspace.requests", 1, { outcome, access });
+    metric("workspace.request_duration_ms", performance.now() - startedAt, { outcome, access });
   }
 }

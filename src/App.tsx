@@ -52,6 +52,13 @@ import {
   getTimetableScheduleConflicts,
   getElectiveTracksForEvent,
 } from "./lib/timetableConflicts";
+import {
+  getPortalRoute,
+  getPortalRouteForRole,
+  getPortalRoutePath,
+  getRequiredPortalRole,
+  type PortalRoute,
+} from "./lib/portalRoutes";
 
 const AcademicCatalogueBrowser = React.lazy(() =>
   import("./components/AcademicCatalogueBrowser").then(({ AcademicCatalogueBrowser }) => ({
@@ -2683,6 +2690,7 @@ const ROLE_CONFIG: Record<
 function Header({
   role,
   onLogout,
+  logoutLabel = "Sign Out",
   term,
   userName,
   navItems = [],
@@ -2691,6 +2699,7 @@ function Header({
 }: {
   role: Role;
   onLogout: () => void;
+  logoutLabel?: string;
   term?: string;
   userName?: string;
   navItems?: { id: string; label: string; icon: string; badge?: number }[];
@@ -2795,11 +2804,11 @@ function Header({
           <button
             className="header-signout-btn"
             onClick={onLogout}
-            title="Sign out"
-            aria-label="Sign out"
+            title={logoutLabel}
+            aria-label={logoutLabel}
           >
             <Icon name="logout-01" />
-            <span className="signout-text">Sign Out</span>
+            <span className="signout-text">{logoutLabel}</span>
           </button>
         </div>
       </header>
@@ -2891,7 +2900,7 @@ function Header({
                 }}
               >
                 <Icon name="logout-01" />
-                <span>Sign Out</span>
+                <span>{logoutLabel}</span>
               </button>
             </div>
           </div>
@@ -2908,36 +2917,23 @@ function Header({
 function Login({
   currentSemester,
   academicYear,
-  academicProgrammes,
+  requiredRole,
   onSuccess,
+  onBack,
   authLoading = false,
   externalError = "",
 }: {
   currentSemester: "Semester 1" | "Semester 2";
   academicYear: string;
-  academicProgrammes: AcademicProgrammeRecord[];
-  onSuccess: (
-    role: Role,
-    email: string,
-    studentPick?: { major: Programme; level: AcademicLevel },
-    accessToken?: string,
-  ) => void;
+  requiredRole: "Teacher" | "Admin";
+  onSuccess: (role: Role, email: string, accessToken: string) => void;
+  onBack: () => void;
   authLoading?: boolean;
   externalError?: string;
 }) {
-  const [studentMajor, setStudentMajor] = useState<Programme>("CS");
-  const [studentLevel, setStudentLevel] = useState<AcademicLevel>("400");
   const [error, setError] = useState("");
   const [googleLoading, setGoogleLoading] = useState(false);
-  const loginProgrammesForLevel = academicProgrammes.filter((programme) =>
-    programme.levels.includes(studentLevel),
-  );
-
-  useEffect(() => {
-    if (!loginProgrammesForLevel.some((programme) => programme.code === studentMajor)) {
-      setStudentMajor(loginProgrammesForLevel[0]?.code ?? "CS");
-    }
-  }, [loginProgrammesForLevel, studentLevel, studentMajor]);
+  const portalLabel = requiredRole === "Teacher" ? "Lecturer" : "Administrator";
 
   const handleGoogleSignIn = () => {
     setError("");
@@ -3008,12 +3004,7 @@ function Login({
               setError("The server returned an invalid sign-in response.");
               return;
             }
-            onSuccess(
-              result.role,
-              result.email,
-              { major: studentMajor, level: studentLevel },
-              resp.access_token,
-            );
+            onSuccess(result.role, result.email, resp.access_token);
           } catch {
             setError("Google sign-in could not be completed. Check your connection and try again.");
           } finally {
@@ -3104,7 +3095,7 @@ function Login({
           <h1>Next-generation institutional timetabling platform.</h1>
           <p>
             Conflict-free academic scheduling, room allocation, and curriculum planning engine for
-            students, faculty, and administration.
+            students, lecturers, and administration.
           </p>
         </div>
         <div className="intro-footer">
@@ -3128,7 +3119,7 @@ function Login({
           </button>
           <div className="login-header" style={{ margin: "20px 0 16px" }}>
             <h2 style={{ fontSize: "24px", fontWeight: 700, margin: "0 0 6px" }}>
-              Timetabling Platform
+              {portalLabel} sign in
             </h2>
             <p style={{ margin: 0, fontSize: "13px", color: "var(--muted)" }}>
               Official Academic City University Scheduling & Curriculum Portal
@@ -3143,9 +3134,13 @@ function Login({
               lineHeight: 1.5,
             }}
           >
-            Verified Google accounts are assigned access from the faculty roster and admin
-            allowlist. Students can choose a major and level for timetable viewing.
+            Sign in with your verified Academic City Google account. Access is granted according
+            to your lecturer record or administrator authorization.
           </p>
+
+          <button type="button" className="portal-back-link" onClick={onBack}>
+            Back to portal selection
+          </button>
 
           {(error || externalError) && (
             <div
@@ -3163,66 +3158,107 @@ function Login({
           )}
 
           <form onSubmit={handleSubmit} className="login-form">
-            <label
-              style={{
-                display: "grid",
-                gap: "5px",
-                marginBottom: "14px",
-                fontSize: "12.5px",
-                fontWeight: 600,
-              }}
-            >
-              <span>Student major / programme</span>
-              <select
-                value={studentMajor}
-                onChange={(e) => setStudentMajor(e.target.value as Programme)}
-                style={{
-                  padding: "10px 12px",
-                  border: "1px solid #ccc",
-                  borderRadius: "6px",
-                  fontSize: "13.5px",
-                  background: "#fff",
-                }}
-              >
-                {loginProgrammesForLevel.map((p) => (
-                  <option key={p.code} value={p.code}>
-                    {p.name} ({p.code})
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label
-              style={{
-                display: "grid",
-                gap: "5px",
-                marginBottom: "20px",
-                fontSize: "12.5px",
-                fontWeight: 600,
-              }}
-            >
-              <span>Student level</span>
-              <select
-                value={studentLevel}
-                onChange={(e) => setStudentLevel(e.target.value as AcademicLevel)}
-                style={{
-                  padding: "10px 12px",
-                  border: "1px solid #ccc",
-                  borderRadius: "6px",
-                  fontSize: "13.5px",
-                  background: "#fff",
-                }}
-              >
-                <option value="100">Level 100</option>
-                <option value="200">Level 200</option>
-                <option value="300">Level 300</option>
-                <option value="400">Level 400</option>
-              </select>
-            </label>
             {googleSignInButton}
           </form>
         </div>
       </div>
     </div>
+  );
+}
+
+function PortalChooser({ onSelect }: { onSelect: (route: PortalRoute) => void }) {
+  const portals: {
+    route: PortalRoute;
+    title: string;
+    description: string;
+    icon: string;
+    access: string;
+  }[] = [
+    {
+      route: "student",
+      title: "Student timetable",
+      description: "Browse class schedules by programme and level.",
+      icon: "calendar-03",
+      access: "No sign-in required",
+    },
+    {
+      route: "lecturer",
+      title: "Lecturer portal",
+      description: "View teaching schedules and manage your availability.",
+      icon: "book-open-01",
+      access: "University Google sign-in",
+    },
+    {
+      route: "admin",
+      title: "Admin portal",
+      description: "Manage timetables, courses, rooms, and academic settings.",
+      icon: "dashboard-square-01",
+      access: "Authorized admins only",
+    },
+  ];
+
+  return (
+    <main className="portal-selector-page">
+      <section className="portal-selector-card" aria-labelledby="portal-selector-title">
+        <UniversityLogo className="portal-selector-logo" />
+        <p className="eyebrow">ACADEMIC CITY UNIVERSITY</p>
+        <h1 id="portal-selector-title">Timetabling Platform</h1>
+        <p className="portal-selector-copy">Choose the portal you need to continue.</p>
+        <div className="portal-selector-options">
+          {portals.map((portalOption) => (
+            <button
+              key={portalOption.route}
+              type="button"
+              className="portal-selector-option"
+              onClick={() => onSelect(portalOption.route)}
+            >
+              <span className="portal-selector-icon">
+                <Icon name={portalOption.icon} />
+              </span>
+              <span className="portal-selector-option-copy">
+                <strong>{portalOption.title}</strong>
+                <span>{portalOption.description}</span>
+                <small>{portalOption.access}</small>
+              </span>
+              <span className="portal-selector-arrow" aria-hidden="true">
+                →
+              </span>
+            </button>
+          ))}
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function StudentWorkspaceStatus({
+  loading,
+  onRetry,
+  onBack,
+}: {
+  loading: boolean;
+  onRetry: () => void;
+  onBack: () => void;
+}) {
+  return (
+    <main className="portal-data-state" role="status" aria-live="polite">
+      <UniversityLogo className="portal-selector-logo" />
+      <p className="eyebrow">STUDENT PORTAL</p>
+      <h1>{loading ? "Loading the published timetable" : "Timetable unavailable"}</h1>
+      <p>
+        {loading
+          ? "Please wait while we load the latest schedule."
+          : "The published schedule could not be loaded. Please try again."}
+      </p>
+      {!loading && (
+        <button type="button" className="portal-selector-primary" onClick={onRetry}>
+          Try again
+        </button>
+      )}
+      <button type="button" className="portal-back-link" onClick={onBack}>
+        Back to portal selection
+      </button>
+    </main>
   );
 }
 
@@ -9286,6 +9322,7 @@ function StudentPortal({
       <Header
         role="Student"
         onLogout={onLogout}
+        logoutLabel="Change portal"
         userName={`${studentMajor} · Level ${studentLevel}`}
         term={`${safeCurrentSemester} · ${academicYear}`}
         navItems={studentNav.map(([label, icon]) => ({
@@ -10175,11 +10212,19 @@ function ensureDemoDataStorage() {
 
 export default function App() {
   ensureDemoDataStorage();
+  const [route, setRoute] = useState<PortalRoute>(() => getPortalRoute(window.location.pathname));
   const [portal, setPortal] = useState<Role | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [loginError, setLoginError] = useState("");
-  const [studentDemo, setStudentDemo] = useState<DemoAccount>(demoStudentProfile);
   const [teacherEmail, setTeacherEmail] = useState("");
+  const [workspaceLoadVersion, setWorkspaceLoadVersion] = useState(0);
+  const navigateToRoute = useCallback((nextRoute: PortalRoute) => {
+    const path = getPortalRoutePath(nextRoute);
+    if (window.location.pathname !== path) {
+      window.history.pushState(null, "", path);
+    }
+    setRoute(nextRoute);
+  }, []);
 
   const [currentSemester, setCurrentSemester] = usePersistentState<"Semester 1" | "Semester 2">(
     "ac_current_semester",
@@ -10295,6 +10340,24 @@ export default function App() {
   const lastCloudDataRef = useRef<Record<string, string>>({});
 
   useEffect(() => {
+    const syncRoute = () => setRoute(getPortalRoute(window.location.pathname));
+    window.addEventListener("popstate", syncRoute);
+    return () => window.removeEventListener("popstate", syncRoute);
+  }, []);
+
+  useEffect(() => {
+    if (!accessToken || !portal || portal === "Student") return;
+    if (getPortalRouteForRole(portal) === route) return;
+    clearCloudSyncSession();
+    cloudHydratedRef.current = false;
+    lastCloudDataRef.current = {};
+    setAccessToken(null);
+    setPortal(null);
+    setTeacherEmail("");
+    setCloudStatus("local");
+  }, [accessToken, portal, route]);
+
+  useEffect(() => {
     const unsubscribeStatus = subscribeAutoSaveStatus(setAutoSaveStatus);
     const unsubscribeAuth = subscribeAuthExpired(() => {
       clearCloudSyncSession();
@@ -10360,9 +10423,17 @@ export default function App() {
     }
   }, []);
 
-  // Load private workspace data only after the backend has verified the Google token.
+  // Load the public timetable for students and protected workspace data for staff.
   useEffect(() => {
-    if (!accessToken) {
+    const publicStudentRoute = route === "student" && !accessToken;
+    if (
+      accessToken &&
+      (!portal || portal === "Student" || getPortalRouteForRole(portal) !== route)
+    ) {
+      cloudHydratedRef.current = false;
+      return;
+    }
+    if (!accessToken && !publicStudentRoute) {
       cloudHydratedRef.current = false;
       setCloudStatus("local");
       return;
@@ -10421,14 +10492,18 @@ export default function App() {
               `Cloud timetable rejected because these sessions could not be placed without conflicts: ${repairedSchedule.unscheduledCourseCodes.join(", ")}.`,
               "error",
             );
-            clearCloudSyncSession();
-            cloudHydratedRef.current = false;
-            setPortal(null);
-            setAccessToken(null);
-            setLoginError(
-              "The cloud timetable could not be safely loaded. Ask an administrator to review it.",
-            );
-            setCloudStatus("local");
+            if (accessToken) {
+              clearCloudSyncSession();
+              cloudHydratedRef.current = false;
+              setPortal(null);
+              setAccessToken(null);
+              setLoginError(
+                "The cloud timetable could not be safely loaded. Ask an administrator to review it.",
+              );
+              setCloudStatus("local");
+            } else {
+              setCloudStatus("error");
+            }
             return;
           }
           repairedCloudEvents = repairedSchedule.events;
@@ -10480,20 +10555,22 @@ export default function App() {
       .catch((error: unknown) => {
         if (!active) return;
         console.error("Cloud workspace could not be loaded:", error);
-        clearCloudSyncSession();
         cloudHydratedRef.current = false;
-        setPortal(null);
-        setAccessToken(null);
-        setLoginError(
-          "The workspace could not be loaded. Check the database configuration and sign in again.",
-        );
+        if (accessToken) {
+          clearCloudSyncSession();
+          setPortal(null);
+          setAccessToken(null);
+          setLoginError(
+            "The workspace could not be loaded. Check the database configuration and sign in again.",
+          );
+        }
         setCloudStatus("error");
       });
     return () => {
       active = false;
       controller.abort();
     };
-  }, [accessToken]);
+  }, [accessToken, portal, route, workspaceLoadVersion]);
 
   const shouldSyncCollection = (collection: string, value: unknown) => {
     const snapshot = JSON.stringify(value);
@@ -10611,40 +10688,90 @@ export default function App() {
     setAccessToken(null);
     setPortal(null);
     setTeacherEmail("");
-    setStudentDemo(demoStudentProfile);
     setCloudStatus("local");
     setLoginError("");
+    navigateToRoute("home");
   };
 
-  if (!portal || cloudStatus !== "connected") {
+  if (
+    accessToken &&
+    portal &&
+    portal !== "Student" &&
+    getPortalRouteForRole(portal) !== route
+  ) {
+    return (
+      <main className="portal-data-state" role="status" aria-live="polite">
+        <p className="eyebrow">PORTAL ACCESS</p>
+        <h1>Switching portal</h1>
+      </main>
+    );
+  }
+
+  if (route === "home") {
+    return (
+      <PortalChooser onSelect={navigateToRoute} />
+    );
+  }
+
+  if (route === "student") {
+    if (cloudStatus !== "connected") {
+      return (
+        <StudentWorkspaceStatus
+          loading={cloudStatus === "checking" || cloudStatus === "local"}
+          onRetry={() => setWorkspaceLoadVersion((version) => version + 1)}
+          onBack={() => navigateToRoute("home")}
+        />
+      );
+    }
+
+    return (
+      <StudentPortal
+        events={events}
+        rooms={rooms}
+        courses={courses}
+        academicProgrammes={academicProgrammes}
+        trackElectiveCourses={trackElectiveCourses}
+        electiveTracks={electiveTracks}
+        exams={exams}
+        demoAccount={demoStudentProfile}
+        currentSemester={currentSemester}
+        academicYear={academicYear}
+        teachingWeeks={teachingWeeks}
+        semesterStartDate={semesterStartDate}
+        semesterEndDate={semesterEndDate}
+        upcomingEvents={upcomingEvents}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
+  const requiredRole = getRequiredPortalRole(route);
+  if (!requiredRole) {
+    return <PortalChooser onSelect={navigateToRoute} />;
+  }
+
+  if (portal !== requiredRole || cloudStatus !== "connected") {
     return (
       <Login
         currentSemester={currentSemester}
         academicYear={academicYear}
-        academicProgrammes={academicProgrammes}
+        requiredRole={requiredRole}
         authLoading={Boolean(accessToken && cloudStatus !== "connected")}
         externalError={loginError}
-        onSuccess={(role, email, studentPick, verifiedAccessToken) => {
-          if (!verifiedAccessToken) {
-            setLoginError("Google sign-in did not provide an access token.");
+        onBack={() => navigateToRoute("home")}
+        onSuccess={(role, email, verifiedAccessToken) => {
+          if (role !== requiredRole) {
+            setLoginError(
+              role === "Student"
+                ? "Students can view the timetable without signing in. Use the Student portal."
+                : `This account does not have ${requiredRole === "Teacher" ? "lecturer" : "administrator"} access.`,
+            );
             return;
           }
           clearCloudSyncSession();
           lastCloudDataRef.current = {};
           setLoginError("");
-          try {
-            if (role === "Teacher") setTeacherEmail(email);
-            if (role === "Student") {
-              if (studentPick) {
-                localStorage.setItem("ac_student_major", studentPick.major);
-                localStorage.setItem("ac_student_level", studentPick.level);
-                sessionStorage.setItem("ac_active_tab_Student", "Timetable");
-              }
-              setStudentDemo({ ...demoStudentProfile, email });
-            }
-          } catch (e) {
-            console.warn("Could not save student timetable preferences:", e);
-          }
+          if (role === "Teacher") setTeacherEmail(email);
           setAccessToken(verifiedAccessToken);
           setPortal(role);
         }}
@@ -10718,23 +10845,5 @@ export default function App() {
     );
   }
 
-  return (
-    <StudentPortal
-      events={events}
-      rooms={rooms}
-      courses={courses}
-      academicProgrammes={academicProgrammes}
-      trackElectiveCourses={trackElectiveCourses}
-      electiveTracks={electiveTracks}
-      exams={exams}
-      demoAccount={studentDemo}
-      currentSemester={currentSemester}
-      academicYear={academicYear}
-      teachingWeeks={teachingWeeks}
-      semesterStartDate={semesterStartDate}
-      semesterEndDate={semesterEndDate}
-      upcomingEvents={upcomingEvents}
-      onLogout={handleLogout}
-    />
-  );
+  return <PortalChooser onSelect={navigateToRoute} />;
 }

@@ -102,16 +102,17 @@ function setCollectionStatus(collection: CloudCollection, status: AutoSaveStatus
 }
 
 export async function fetchWorkspaceFromCloud(
-  accessToken: string,
+  accessToken: string | null,
   signal?: AbortSignal,
 ): Promise<CloudWorkspacePayload> {
+  const headers: HeadersInit = accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
   const response = await fetch("/api/workspace", {
     method: "GET",
-    headers: { Authorization: `Bearer ${accessToken}` },
+    headers,
     cache: "no-store",
     signal,
   });
-  if (response.status === 401) notifyAuthExpired();
+  if (response.status === 401 && accessToken) notifyAuthExpired();
   if (!response.ok) {
     const payload = (await response.json().catch(() => ({}))) as { error?: unknown };
     throw new Error(
