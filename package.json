@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --experimental-strip-types --test tests/timetableReplacement.test.mjs tests/workspaceAuth.test.mjs tests/portalRoutes.test.mjs",
+    "test": "node --experimental-strip-types --test tests/adminDashboardLogic.test.mjs tests/timetableReplacement.test.mjs tests/workspaceAuth.test.mjs tests/portalRoutes.test.mjs",
     "format": "oxfmt"
   },
   "dependencies": {

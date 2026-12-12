@@ -1,15 +1,21 @@
 import React, { useState, useMemo, useRef, useEffect } from "react";
-import type { RoomFacility, TimetableEvent, TimetableEventsSetter } from "../App";
+import type { CourseData, RoomFacility, TimetableEvent, TimetableEventsSetter } from "../App";
 import {
   readSpreadsheetFile,
   downloadCSV,
   parseRoomsFromSpreadsheetRows,
 } from "../lib/csvSpreadsheetUtils";
+import {
+  getLiveRoomStatuses,
+  isScheduleEventInProgress,
+  reassignEventsFromUnavailableRooms,
+} from "../lib/roomAvailability";
 import { getActiveTimingGrid } from "../lib/timingTemplate";
 
 interface RoomFacilityManagerProps {
   rooms: RoomFacility[];
   setRooms: React.Dispatch<React.SetStateAction<RoomFacility[]>>;
+  courses: CourseData[];
   events: TimetableEvent[];
   setEvents: TimetableEventsSetter;
   currentSemester?: "Semester 1" | "Semester 2";
@@ -27,6 +33,7 @@ const DAY_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 export default function RoomFacilityManager({
   rooms,
   setRooms,
+  courses,
   events,
   setEvents,
   currentSemester = "Semester 1",
@@ -44,36 +51,9 @@ export default function RoomFacilityManager({
 
   const activeSemesterNum: 1 | 2 = currentSemester === "Semester 2" ? 2 : 1;
   const timingGrid = getActiveTimingGrid();
-  const todayDayIdx = (nowTick.getDay() + 6) % 7; // 0=Mon .. 5=Sat, 6=Sun
-  const nowMinutes = nowTick.getHours() * 60 + nowTick.getMinutes();
-
-  const isEventInProgress = (ev: TimetableEvent) => {
-    if (ev.day !== todayDayIdx) return false;
-    const start = timingGrid.startTimes[ev.start];
-    const endIdx = Math.min(timingGrid.endTimes.length - 1, ev.start + (ev.span || 1) - 1);
-    const end = timingGrid.endTimes[endIdx];
-    if (!start || !end) return false;
-    const startMinutes = start[0] * 60 + start[1];
-    const endMinutes = end[0] * 60 + end[1];
-    return nowMinutes >= startMinutes && nowMinutes < endMinutes;
-  };
-
   const roomStatuses = useMemo(
-    () =>
-      new Map(
-        rooms.map((room) => {
-          if (room.status === "Maintenance") return [room.code, room.status] as const;
-          const isInUse = events.some(
-            (ev) =>
-              !ev.onlineMeeting &&
-              ev.room === room.code &&
-              ev.semester === activeSemesterNum &&
-              isEventInProgress(ev),
-          );
-          return [room.code, isInUse ? "In use" : "Available"] as const;
-        }),
-      ),
-    [rooms, events, activeSemesterNum, todayDayIdx, nowMinutes, timingGrid],
+    () => getLiveRoomStatuses(rooms, events, activeSemesterNum, nowTick, timingGrid),
+    [rooms, events, activeSemesterNum, nowTick, timingGrid],
   );
 
   const formatEventRange = (ev: TimetableEvent) => {
@@ -134,27 +114,30 @@ export default function RoomFacilityManager({
       const maintenanceRoomCodes = new Set(
         res.mergedRooms.filter((room) => room.status === "Maintenance").map((room) => room.code),
       );
-      const assignedEvents = events.filter(
-        (ev) => !ev.onlineMeeting && maintenanceRoomCodes.has(ev.room),
+      const reassignment = reassignEventsFromUnavailableRooms(
+        events,
+        res.mergedRooms,
+        maintenanceRoomCodes,
+        courses,
       );
-      if (assignedEvents.length > 0) {
-        const eventsUpdated = setEvents((prev) =>
-          prev.map((ev) =>
-            !ev.onlineMeeting && maintenanceRoomCodes.has(ev.room) ? { ...ev, room: "" } : ev,
-          ),
-        );
+      if (reassignment.movedCount + reassignment.unassignedCount > 0) {
+        const eventsUpdated = setEvents(reassignment.events);
         if (!eventsUpdated) {
-          throw new Error("Could not clear timetable room assignments for maintenance rooms.");
+          throw new Error("Could not reassign timetable sessions from maintenance rooms.");
         }
       }
       setRooms(res.mergedRooms);
       const assignmentNotice =
-        assignedEvents.length > 0
-          ? ` Cleared ${assignedEvents.length} timetable room assignment(s) for maintenance rooms.`
+        reassignment.movedCount + reassignment.unassignedCount > 0
+          ? ` Moved ${reassignment.movedCount} class(es) to available classrooms; ${
+              reassignment.unassignedCount > 0
+                ? `${reassignment.unassignedCount} still need a room (${reassignment.unassignedEventCodes.join(", ")}).`
+                : "all affected classes now have a room."
+            }`
           : "";
       onNotify(
         `Processed ${file.name}: ${res.addedCount} rooms added, ${res.updatedCount} updated (${res.mergedRooms.length} total).${assignmentNotice}`,
-        "success",
+        reassignment.unassignedCount > 0 ? "info" : "success",
       );
     } catch (err) {
       onNotify(
@@ -301,51 +284,91 @@ export default function RoomFacilityManager({
       features: editDraft.features.trim() || "Standard classroom setup",
     };
 
-    const shouldClearRoomAssignments = updatedRoom.status === "Maintenance";
-    const assignmentsToClear = events.filter(
-      (ev) => !ev.onlineMeeting && ev.room === editingRoomCode,
+    const nextRooms = rooms.map((room) =>
+      room.code === editingRoomCode ? updatedRoom : room,
+    );
+    const renamedEvents =
+      newCode === editingRoomCode
+        ? events
+        : events.map((event) =>
+            event.room === editingRoomCode ? { ...event, room: newCode } : event,
+          );
+    const reassignment =
+      updatedRoom.status === "Maintenance"
+        ? reassignEventsFromUnavailableRooms(renamedEvents, nextRooms, new Set([newCode]), courses)
+        : {
+            events: renamedEvents,
+            movedCount: 0,
+            unassignedCount: 0,
+            unassignedEventCodes: [],
+          };
+    const assignmentsToReassign = renamedEvents.filter(
+      (event) => !event.onlineMeeting && event.room === newCode,
     ).length;
-    const needsEventUpdate =
-      newCode !== editingRoomCode || (shouldClearRoomAssignments && assignmentsToClear > 0);
+    const needsEventUpdate = newCode !== editingRoomCode || assignmentsToReassign > 0;
     if (needsEventUpdate) {
-      const eventsUpdated = setEvents((prev) =>
-        prev.map((ev) => {
-          if (ev.room !== editingRoomCode) return ev;
-          if (shouldClearRoomAssignments && !ev.onlineMeeting) return { ...ev, room: "" };
-          return newCode !== editingRoomCode ? { ...ev, room: newCode } : ev;
-        }),
-      );
+      const eventsUpdated = setEvents(reassignment.events);
       if (!eventsUpdated) {
         onNotify("Could not update the timetable room assignments. The room was not changed.", "error");
         return;
       }
     }
 
-    setRooms((prev) => prev.map((r) => (r.code === editingRoomCode ? updatedRoom : r)));
+    setRooms(nextRooms);
     setEditingRoomCode(null);
     setEditDraft(null);
     const assignmentNotice =
-      shouldClearRoomAssignments && assignmentsToClear > 0
-        ? ` Cleared ${assignmentsToClear} timetable room assignment(s) for maintenance.`
+      updatedRoom.status === "Maintenance" && assignmentsToReassign > 0
+        ? ` Moved ${reassignment.movedCount} class(es) to available classrooms; ${
+            reassignment.unassignedCount > 0
+              ? `${reassignment.unassignedCount} still need a room (${reassignment.unassignedEventCodes.join(", ")}).`
+              : "all affected classes now have a room."
+          }`
         : "";
     onNotify(
       `Updated "${updatedRoom.code}" (${updatedRoom.capacity} seats).${assignmentNotice}`,
-      "success",
+      reassignment.unassignedCount > 0 ? "info" : "success",
     );
   };
 
   const handleDeleteRoom = (roomCode: string) => {
-    const scheduledCount = events.filter((ev) => ev.room === roomCode).length;
+    const scheduledCount = events.filter(
+      (event) => !event.onlineMeeting && event.room === roomCode,
+    ).length;
     if (
       scheduledCount > 0 &&
       !window.confirm(
-        `"${roomCode}" currently has ${scheduledCount} scheduled session(s). Delete this room anyway?`,
+        `"${roomCode}" has ${scheduledCount} scheduled class(es). They will be moved to a free suitable classroom where possible; any without a match will be left without a room. Delete this room?`,
       )
     ) {
       return;
     }
+
+    if (scheduledCount > 0) {
+      const remainingRooms = rooms.filter((room) => room.code !== roomCode);
+      const reassignment = reassignEventsFromUnavailableRooms(
+        events,
+        remainingRooms,
+        new Set([roomCode]),
+        courses,
+      );
+      if (!setEvents(reassignment.events)) {
+        onNotify("Could not reassign timetable sessions. The room was not deleted.", "error");
+        return;
+      }
+      const unassignedNotice =
+        reassignment.unassignedCount > 0
+          ? ` ${reassignment.unassignedCount} class(es) still need a room: ${reassignment.unassignedEventCodes.join(", ")}.`
+          : "";
+      onNotify(
+        `Deleted "${roomCode}". Moved ${reassignment.movedCount} class(es) to available classrooms.${unassignedNotice}`,
+        reassignment.unassignedCount > 0 ? "info" : "success",
+      );
+    } else {
+      onNotify(`Deleted room "${roomCode}".`, "info");
+    }
+
     setRooms((prev) => prev.filter((r) => r.code !== roomCode));
-    onNotify(`Deleted room "${roomCode}".`, "info");
   };
 
   return (
@@ -570,7 +593,9 @@ export default function RoomFacilityManager({
             )
             .sort((a, b) => a.day - b.day || a.start - b.start);
 
-          const liveEvent = roomEvents.find(isEventInProgress);
+          const liveEvent = roomEvents.find((event) =>
+            isScheduleEventInProgress(event, nowTick, timingGrid),
+          );
           const roomStatus = isEditing
             ? isEditing.status === "Maintenance"
               ? "Maintenance"

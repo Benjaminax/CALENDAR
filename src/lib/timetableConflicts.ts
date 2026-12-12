@@ -75,6 +75,7 @@ export function findClassroomTimeConflict<T extends ClassroomScheduleEvent>(
 }
 
 export interface TimetableConflictEvent {
+  id?: string;
   code?: string;
   title?: string;
   isCore?: boolean;
@@ -105,6 +106,13 @@ export interface TimetableScheduleConflict {
   type: "student" | "room" | "lecturer";
   first: TimetableConflictEvent;
   second: TimetableConflictEvent;
+}
+
+export interface TimetableScheduleIntegrity {
+  conflictCount: number;
+  affectedSessionCount: number;
+  conflictFreeSessionCount: number;
+  healthPercentage: number;
 }
 
 function normalizeCourseCode(code: string) {
@@ -194,12 +202,7 @@ export function eventsConflictForStudent(
     Boolean(first.code && second.code) &&
     normalizeCourseCode(first.code ?? "") === normalizeCourseCode(second.code ?? "");
   // Different groups only prove exclusivity when they are sections of the same course.
-  if (
-    sameCourse &&
-    firstGroup !== "All" &&
-    secondGroup !== "All" &&
-    firstGroup !== secondGroup
-  ) {
+  if (sameCourse && firstGroup !== "All" && secondGroup !== "All" && firstGroup !== secondGroup) {
     return false;
   }
 
@@ -282,6 +285,42 @@ export function getTimetableScheduleConflicts(
   }
 
   return conflicts;
+}
+
+export function getTimetableScheduleIntegrity(
+  events: readonly TimetableConflictEvent[],
+  tracks: readonly TimetableElectiveTrack[] = [],
+): TimetableScheduleIntegrity {
+  const conflicts = getTimetableScheduleConflicts(events, tracks);
+  const affectedSessionKeys = new Set<string>();
+
+  for (const { first, second } of conflicts) {
+    for (const event of [first, second]) {
+      const key =
+        event.id?.trim() ||
+        JSON.stringify([
+          event.code,
+          event.title,
+          event.day,
+          event.start,
+          event.span,
+          event.semester,
+          event.major,
+          event.level,
+          event.person,
+          event.room,
+        ]);
+      affectedSessionKeys.add(key);
+    }
+  }
+
+  const conflictFreeSessionCount = Math.max(0, events.length - affectedSessionKeys.size);
+  return {
+    conflictCount: conflicts.length,
+    affectedSessionCount: affectedSessionKeys.size,
+    conflictFreeSessionCount,
+    healthPercentage: events.length > 0 ? (conflictFreeSessionCount / events.length) * 100 : 100,
+  };
 }
 
 export function findTimetableScheduleConflict(

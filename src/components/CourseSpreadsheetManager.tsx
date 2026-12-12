@@ -2112,6 +2112,7 @@ export default function CourseSpreadsheetManager({
         <RoomFacilityManager
           rooms={rooms}
           setRooms={setRooms}
+          courses={courses}
           events={events}
           setEvents={setEvents}
           onNotify={onNotify}

@@ -40,6 +40,7 @@ import {
 import {
   DEFAULT_TIMING_TEMPLATE,
   computeTimingGrid,
+  getActiveTimingGrid,
   getActiveTimeSlots,
   sanitizeTimingConfig,
   setActiveTimingTemplate,
@@ -50,6 +51,7 @@ import {
   eventsConflictForStudent,
   findTimetableScheduleConflict,
   getTimetableScheduleConflicts,
+  getTimetableScheduleIntegrity,
   getElectiveTracksForEvent,
 } from "./lib/timetableConflicts";
 import {
@@ -59,6 +61,10 @@ import {
   getRequiredPortalRole,
   type PortalRoute,
 } from "./lib/portalRoutes";
+import {
+  getClassRequiredCapacity,
+  getLiveRoomStatuses,
+} from "./lib/roomAvailability";
 
 const AcademicCatalogueBrowser = React.lazy(() =>
   import("./components/AcademicCatalogueBrowser").then(({ AcademicCatalogueBrowser }) => ({
@@ -989,25 +995,6 @@ function getAssignedGroupForMajor(
   return hasInterMajorAllocation ? "Group B" : undefined;
 }
 
-function getClassRequiredCapacity(
-  event: TimetableEvent,
-  courses: CourseData[],
-  capacityOverride?: number,
-) {
-  if (capacityOverride !== undefined) return capacityOverride;
-  if (event.enrollment !== undefined) return event.enrollment;
-
-  const matchingCourse = findCourseForEvent(event, courses);
-
-  if (!matchingCourse) return 45;
-  if (!matchingCourse.requiresSplit) return matchingCourse.enrollment;
-
-  const isGroupB = event.group === "Group B" || /Group B/i.test(event.title);
-  return isGroupB
-    ? Math.floor(matchingCourse.enrollment * 0.45)
-    : Math.ceil(matchingCourse.enrollment * 0.55);
-}
-
 function getAvailableScheduleSuggestions({
   event,
   events,
@@ -1032,7 +1019,8 @@ function getAvailableScheduleSuggestions({
   electiveTracks?: ElectiveTrack[];
 }): ScheduleSuggestion[] {
   const span = event.span || 1;
-  const requiredCapacity = getClassRequiredCapacity(event, courses, capacityOverride);
+  const requiredCapacity =
+    capacityOverride ?? getClassRequiredCapacity(event, courses);
   const suitableRooms = rooms.filter((room) => {
     if (room.status === "Maintenance" || room.capacity < requiredCapacity) return false;
     if (event.type === "Practical") {
@@ -3305,6 +3293,8 @@ function AdminPortal({
   setSemesterEndDate,
   cloudStatus = "local",
   autoSaveStatus = "idle",
+  onRetryCloudSync,
+  onReloadCloudWorkspace,
   uploadedSpreadsheets,
   setUploadedSpreadsheets,
   timingTemplate,
@@ -3343,6 +3333,8 @@ function AdminPortal({
   setSemesterEndDate: React.Dispatch<React.SetStateAction<string>>;
   cloudStatus?: "checking" | "connected" | "local" | "error";
   autoSaveStatus?: AutoSaveStatus;
+  onRetryCloudSync: () => void;
+  onReloadCloudWorkspace: () => void;
   uploadedSpreadsheets: UploadedSpreadsheetsState;
   setUploadedSpreadsheets: React.Dispatch<React.SetStateAction<UploadedSpreadsheetsState>>;
   timingTemplate: TimingTemplateConfig;
@@ -3686,19 +3678,8 @@ function AdminPortal({
   });
   const [rolloverNotice, setRolloverNotice] = useState<string | null>(null);
 
-  // Book room modal state
-  const [bookRoomModalOpen, setBookRoomModalOpen] = useState(false);
-  const [relocationSuggestion, setRelocationSuggestion] = useState<string | null>(null);
-  const [bookingEventName, setBookingEventName] = useState("Ad-hoc Academic Tutorial Session");
-  const [bookingEnrollment, setBookingEnrollment] = useState(42);
-  const [bookingType, setBookingType] = useState<TimetableEvent["type"]>("Tutorial");
-  const [bookingDay, setBookingDay] = useState(0);
-  const [bookingSlot, setBookingSlot] = useState(0);
-  const [bookingRoom, setBookingRoom] = useState("");
-  const [bookingError, setBookingError] = useState<string | null>(null);
-
   useEffect(() => {
-    if (!rescheduleModalOpen && !bookRoomModalOpen && !rolloverModalOpen) return;
+    if (!rescheduleModalOpen && !rolloverModalOpen) return;
 
     const body = document.body;
     const root = document.documentElement;
@@ -3718,9 +3699,33 @@ function AdminPortal({
       root.style.overflow = previousRootOverflow;
       body.style.paddingRight = previousBodyPaddingRight;
     };
-  }, [bookRoomModalOpen, rescheduleModalOpen, rolloverModalOpen]);
+  }, [rescheduleModalOpen, rolloverModalOpen]);
 
   const activeSemesterNum: 1 | 2 = currentSemester === "Semester 1" ? 1 : 2;
+  const [roomStatusNow, setRoomStatusNow] = useState(() => new Date());
+  useEffect(() => {
+    const intervalId = window.setInterval(() => setRoomStatusNow(new Date()), 60_000);
+    return () => window.clearInterval(intervalId);
+  }, []);
+
+  const liveRoomStatuses = useMemo(
+    () =>
+      getLiveRoomStatuses(rooms, events, activeSemesterNum, roomStatusNow, getActiveTimingGrid()),
+    [rooms, events, activeSemesterNum, roomStatusNow, timingTemplate],
+  );
+  const availableRoomCount = [...liveRoomStatuses.values()].filter(
+    (status) => status === "Available",
+  ).length;
+  const inUseRoomCount = [...liveRoomStatuses.values()].filter(
+    (status) => status === "In use",
+  ).length;
+  const maintenanceRoomCount = [...liveRoomStatuses.values()].filter(
+    (status) => status === "Maintenance",
+  ).length;
+  const operationalRoomCount = availableRoomCount + inUseRoomCount;
+  const currentRoomOccupancyPercent =
+    operationalRoomCount > 0 ? Math.round((inUseRoomCount / operationalRoomCount) * 100) : 0;
+
   const semesterEvents = useMemo(
     () => events.filter((ev) => ev.semester === activeSemesterNum),
     [events, activeSemesterNum],
@@ -3728,14 +3733,12 @@ function AdminPortal({
 
   // Calculate Timetable Health Gauge: (Conflict-Free / Total) * 100%
   const totalSessions = semesterEvents.length;
-  // Detected conflicts check
-  const conflictCount = useMemo(() => {
-    return getTimetableScheduleConflicts(semesterEvents, safeElectiveTracks).length;
+  const timetableIntegrity = useMemo(() => {
+    return getTimetableScheduleIntegrity(semesterEvents, safeElectiveTracks);
   }, [safeElectiveTracks, semesterEvents]);
-
-  const conflictFreeSessions = Math.max(0, totalSessions - conflictCount);
-  const healthPercentage =
-    totalSessions > 0 ? ((conflictFreeSessions / totalSessions) * 100).toFixed(1) : "100.0";
+  const conflictCount = timetableIntegrity.conflictCount;
+  const conflictFreeSessions = timetableIntegrity.conflictFreeSessionCount;
+  const healthPercentage = timetableIntegrity.healthPercentage.toFixed(1);
 
   // Faculty confirmation tracker calculation
   const confirmedFacultyCount = faculty.filter((f) => f.confirmed).length;
@@ -3745,6 +3748,14 @@ function AdminPortal({
   const [openLecturersOnCourses, setOpenLecturersOnCourses] = useState(false);
 
   const handleClearAllAdminData = () => {
+    if (
+      !window.confirm(
+        "Clear all courses, lecturers, timetables, elective data, exams, upcoming events, and mock student data? Classrooms and capacities will be preserved. This cannot be undone from this dialog.",
+      )
+    ) {
+      return;
+    }
+
     setCourses([]);
     setFaculty([]);
     setEvents([]);
@@ -3752,14 +3763,18 @@ function AdminPortal({
     setElectiveTracks([]);
     setExams([]);
     setUpcomingEvents([]);
+    let mockStudentsCleared = true;
     try {
       localStorage.setItem("acity_2_0_sis_students_v1", JSON.stringify([]));
-    } catch {
-      // ignore storage error
+    } catch (error) {
+      mockStudentsCleared = false;
+      console.error("Could not clear mock student data from local storage:", error);
     }
     showAppNotification(
-      "All courses, lecturers, timetables, exams, and mock data cleared (classrooms & capacities preserved).",
-      "info",
+      mockStudentsCleared
+        ? "Courses, lecturers, timetables, elective data, exams, upcoming events, and mock data cleared. Classrooms and capacities were preserved."
+        : "Workspace data was cleared, but mock student data could not be cleared from this browser.",
+      mockStudentsCleared ? "info" : "error",
     );
   };
 
@@ -3905,85 +3920,6 @@ function AdminPortal({
     (suggestion) =>
       suggestion.day === newDay && suggestion.slot === newSlot && suggestion.roomCode === newRoom,
   );
-  const bookingScheduleSuggestions = useMemo(() => {
-    if (!Number.isFinite(bookingEnrollment) || bookingEnrollment < 1) return [];
-
-    const bookingEvent: TimetableEvent = {
-      id: "__room_booking_preview__",
-      code: "BOOKING",
-      title: bookingEventName,
-      person: "",
-      room: "",
-      day: 0,
-      start: 0,
-      span: 1,
-      major: "ALL",
-      level: "100",
-      semester: 1,
-      type: bookingType,
-    };
-
-    return getAvailableScheduleSuggestions({
-      event: bookingEvent,
-      events,
-      rooms,
-      courses,
-      days: saturdayEnabled ? [0, 1, 2, 3, 4, 5] : [0, 1, 2, 3, 4],
-      capacityOverride: bookingEnrollment,
-      includeOnline: false,
-    });
-  }, [bookingEnrollment, bookingEventName, bookingType, courses, events, rooms, saturdayEnabled]);
-  const isBookingSelectionAvailable = bookingScheduleSuggestions.some(
-    (suggestion) =>
-      suggestion.day === bookingDay &&
-      suggestion.slot === bookingSlot &&
-      suggestion.roomCode === bookingRoom,
-  );
-
-  useEffect(() => {
-    if (!bookRoomModalOpen) return;
-    const isCurrentSelectionAvailable = bookingScheduleSuggestions.some(
-      (suggestion) =>
-        suggestion.day === bookingDay &&
-        suggestion.slot === bookingSlot &&
-        suggestion.roomCode === bookingRoom,
-    );
-    if (isCurrentSelectionAvailable) return;
-
-    const firstSuggestion = bookingScheduleSuggestions[0];
-    setBookingDay(firstSuggestion?.day ?? -1);
-    setBookingSlot(firstSuggestion?.slot ?? -1);
-    setBookingRoom(firstSuggestion?.roomCode ?? "");
-  }, [bookRoomModalOpen, bookingDay, bookingRoom, bookingScheduleSuggestions, bookingSlot]);
-
-  const handleOpenRoomBooking = () => {
-    const firstSuggestion = bookingScheduleSuggestions[0];
-    setBookingDay(firstSuggestion?.day ?? -1);
-    setBookingSlot(firstSuggestion?.slot ?? -1);
-    setBookingRoom(firstSuggestion?.roomCode ?? "");
-    setBookingError(null);
-    setBookRoomModalOpen(true);
-  };
-
-  const handleConfirmRoomBooking = () => {
-    const isAvailable = bookingScheduleSuggestions.some(
-      (suggestion) =>
-        suggestion.day === bookingDay &&
-        suggestion.slot === bookingSlot &&
-        suggestion.roomCode === bookingRoom,
-    );
-    if (!isAvailable) {
-      setBookingError("Choose a currently available room and time before confirming.");
-      return;
-    }
-
-    showAppNotification(
-      `${bookingRoom} is available for ${bookingEventName || "the booking"} on ${weekDays6[bookingDay]} at ${timeSlots[bookingSlot]}.`,
-      "success",
-    );
-    setBookRoomModalOpen(false);
-  };
-
   const selectedAdminSemester = currentSemester === "Semester 1" ? 1 : 2;
 
   // Filter events based on view mode and active semester
@@ -5053,9 +4989,21 @@ function AdminPortal({
                           : "Local Storage Mode"}
             </strong>
           </div>
-          <span style={{ fontSize: "11.5px", color: "var(--muted)" }}>
-            Shortcuts: Ctrl+Z Undo · Ctrl+Y Redo
-          </span>
+          <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+            {autoSaveStatus === "error" && (
+              <button type="button" className="spreadsheet-btn" onClick={onRetryCloudSync}>
+                Retry sync
+              </button>
+            )}
+            {autoSaveStatus === "conflict" && (
+              <button type="button" className="spreadsheet-btn" onClick={onReloadCloudWorkspace}>
+                Reload latest workspace
+              </button>
+            )}
+            <span style={{ fontSize: "11.5px", color: "var(--muted)" }}>
+              Shortcuts: Ctrl+Z Undo · Ctrl+Y Redo
+            </span>
+          </div>
         </div>
 
         {/* =========================================================================
@@ -5427,8 +5375,8 @@ function AdminPortal({
                 ],
                 [
                   "Rooms available",
-                  `${rooms.filter((r) => r.status === "Available").length} / ${rooms.length}`,
-                  `${rooms.filter((r) => r.status === "In use").length} currently in use`,
+                  `${availableRoomCount} / ${rooms.length}`,
+                  `${inUseRoomCount} currently in use`,
                 ],
                 [
                   "Lecturers stored",
@@ -6193,12 +6141,7 @@ function AdminPortal({
             <PageHeading
               eyebrow="ADMINISTRATION · ROOM INFRASTRUCTURE"
               title="Classrooms & Laboratories."
-              copy="Live room capacity, AV equipment, and intelligent conflict relocation engine."
-              action={
-                <button className="primary-action" onClick={handleOpenRoomBooking}>
-                  <Icon name="building-03" /> Book Room with Auto-Relocate
-                </button>
-              }
+              copy="Manage classroom capacity and maintenance. Classes in maintenance rooms are moved to a free suitable classroom where possible."
             />
 
             <div className="metrics compact-metrics">
@@ -6210,18 +6153,18 @@ function AdminPortal({
                 ],
                 [
                   "Available now",
-                  rooms.filter((r) => r.status === "Available").length.toString(),
-                  "Ready for bookings",
+                  availableRoomCount.toString(),
+                  "Free at the current time",
                 ],
                 [
                   "In session",
-                  rooms.filter((r) => r.status === "In use").length.toString(),
-                  "91% utilization",
+                  inUseRoomCount.toString(),
+                  `${currentRoomOccupancyPercent}% of operational rooms occupied now`,
                 ],
                 [
                   "Maintenance",
-                  rooms.filter((r) => r.status === "Maintenance").length.toString(),
-                  "Work orders open",
+                  maintenanceRoomCount.toString(),
+                  "Unavailable for classes",
                 ],
               ].map((item, index) => (
                 <article className={index === 3 ? "attention" : ""} key={item[0]}>
@@ -6235,6 +6178,7 @@ function AdminPortal({
             <RoomFacilityManager
               rooms={rooms}
               setRooms={setRooms}
+              courses={courses}
               events={events}
               setEvents={setEvents}
               currentSemester={safeCurrentSemester}
@@ -7066,8 +7010,8 @@ function AdminPortal({
                 <div>
                   <h3>Clear Workspace Data</h3>
                   <p>
-                    Remove all uploaded courses, lecturers, and generated timetable schedules while
-                    preserving classrooms and capacities.
+                    Remove courses, lecturers, schedules, elective data, exams, upcoming events,
+                    and mock student data while preserving classrooms and capacities.
                   </p>
                 </div>
                 <div
@@ -7090,9 +7034,8 @@ function AdminPortal({
                   <button
                     type="button"
                     className="spreadsheet-btn spreadsheet-btn--danger"
-                    disabled={courses.length === 0 && faculty.length === 0 && events.length === 0}
                     onClick={handleClearAllAdminData}
-                    title="Clear all courses, lecturers, and schedule data"
+                    title="Clear workspace data while preserving classrooms and capacities"
                   >
                     Clear All Data
                   </button>
@@ -7289,154 +7232,6 @@ function AdminPortal({
                   disabled={!isAdminRescheduleSelectionAvailable}
                 >
                   Save & Apply Move
-                </button>
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )}
-
-      {/* =========================================================================
-          MODAL: ROOM BOOKING & RELOCATION ENGINE
-          ========================================================================= */}
-      {bookRoomModalOpen &&
-        createPortal(
-          <div className="modal-backdrop" onClick={() => setBookRoomModalOpen(false)}>
-            <div className="modal-dialog" onClick={(e) => e.stopPropagation()}>
-              <div className="modal-header">
-                <h3>
-                  <Icon name="building-03" /> Room Booking & Conflict Relocation
-                </h3>
-                <button className="close-btn" onClick={() => setBookRoomModalOpen(false)}>
-                  &times;
-                </button>
-              </div>
-              <div className="modal-body">
-                <p style={{ fontSize: "12.5px", color: "#555", margin: 0 }}>
-                  Recommendations include only rooms with enough capacity and no timetable conflict
-                  at the selected time.
-                </p>
-                <label style={{ display: "grid", gap: "4px", fontWeight: 600 }}>
-                  <span>Event Name:</span>
-                  <input
-                    type="text"
-                    value={bookingEventName}
-                    onChange={(e) => setBookingEventName(e.target.value)}
-                    style={{ padding: "8px", border: "1px solid #ccc", borderRadius: "6px" }}
-                  />
-                </label>
-                <label style={{ display: "grid", gap: "4px", fontWeight: 600 }}>
-                  <span>Expected Enrollment:</span>
-                  <input
-                    type="number"
-                    min={1}
-                    value={bookingEnrollment || ""}
-                    onChange={(e) => setBookingEnrollment(Number(e.target.value))}
-                    style={{ padding: "8px", border: "1px solid #ccc", borderRadius: "6px" }}
-                  />
-                </label>
-                <label style={{ display: "grid", gap: "4px", fontWeight: 600 }}>
-                  <span>Event Type:</span>
-                  <select
-                    value={bookingType}
-                    onChange={(e) => setBookingType(e.target.value as TimetableEvent["type"])}
-                    style={{ padding: "8px", border: "1px solid #ccc", borderRadius: "6px" }}
-                  >
-                    {(["Lecture", "Practical", "Workshop", "Tutorial"] as const).map((type) => (
-                      <option key={type} value={type}>
-                        {type}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {bookingScheduleSuggestions.length > 0 ? (
-                  <>
-                    <label style={{ display: "grid", gap: "4px", fontWeight: 600 }}>
-                      <span>Available day, time, and room:</span>
-                      <select
-                        value={
-                          isBookingSelectionAvailable
-                            ? getScheduleSuggestionKey({
-                                day: bookingDay,
-                                slot: bookingSlot,
-                                roomCode: bookingRoom,
-                              })
-                            : ""
-                        }
-                        onChange={(e) => {
-                          const suggestion = bookingScheduleSuggestions.find(
-                            (option) => getScheduleSuggestionKey(option) === e.target.value,
-                          );
-                          if (!suggestion) return;
-                          setBookingDay(suggestion.day);
-                          setBookingSlot(suggestion.slot);
-                          setBookingRoom(suggestion.roomCode);
-                          setBookingError(null);
-                        }}
-                        style={{ padding: "8px", border: "1px solid #ccc", borderRadius: "6px" }}
-                      >
-                        {bookingScheduleSuggestions.map((suggestion) => (
-                          <option
-                            key={getScheduleSuggestionKey(suggestion)}
-                            value={getScheduleSuggestionKey(suggestion)}
-                          >
-                            {getScheduleSuggestionLabel(suggestion, rooms)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    {isBookingSelectionAvailable && (
-                      <div
-                        style={{
-                          background: "#e6f4ea",
-                          padding: "12px",
-                          borderRadius: "8px",
-                          color: "#137333",
-                          fontSize: "12px",
-                        }}
-                      >
-                        <strong>Available:</strong>{" "}
-                        {getScheduleSuggestionLabel(
-                          { day: bookingDay, slot: bookingSlot, roomCode: bookingRoom },
-                          rooms,
-                        )}
-                        ; capacity meets the requested {bookingEnrollment} seats.
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <p className="teacher-reschedule-empty" role="status">
-                    No room is free with enough capacity for this event. Reduce the enrollment or
-                    choose another event type.
-                  </p>
-                )}
-                {bookingError && (
-                  <p className="teacher-reschedule-error" role="alert">
-                    {bookingError}
-                  </p>
-                )}
-              </div>
-              <div className="modal-footer">
-                <button
-                  type="button"
-                  style={{
-                    padding: "8px 16px",
-                    border: "1px solid #ccc",
-                    background: "#fff",
-                    borderRadius: "6px",
-                    cursor: "pointer",
-                  }}
-                  onClick={() => setBookRoomModalOpen(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="primary-action"
-                  onClick={handleConfirmRoomBooking}
-                  disabled={!isBookingSelectionAvailable}
-                >
-                  Confirm Booking
                 </button>
               </div>
             </div>
@@ -10224,6 +10019,7 @@ export default function App() {
   const [loginError, setLoginError] = useState("");
   const [teacherEmail, setTeacherEmail] = useState("");
   const [workspaceLoadVersion, setWorkspaceLoadVersion] = useState(0);
+  const [cloudRetryVersion, setCloudRetryVersion] = useState(0);
   const navigateToRoute = useCallback((nextRoute: PortalRoute) => {
     const path = getPortalRoutePath(nextRoute);
     if (window.location.pathname !== path) {
@@ -10344,6 +10140,27 @@ export default function App() {
   const [autoSaveStatus, setAutoSaveStatus] = useState<AutoSaveStatus>("idle");
   const cloudHydratedRef = useRef(false);
   const lastCloudDataRef = useRef<Record<string, string>>({});
+
+  const handleRetryCloudSync = useCallback(() => {
+    lastCloudDataRef.current = {};
+    setCloudRetryVersion((version) => version + 1);
+  }, []);
+
+  const handleReloadCloudWorkspace = useCallback(() => {
+    if (
+      !window.confirm(
+        "Reload the latest shared workspace? Any local changes that were not saved to the cloud will be discarded.",
+      )
+    ) {
+      return;
+    }
+
+    clearCloudSyncSession();
+    cloudHydratedRef.current = false;
+    lastCloudDataRef.current = {};
+    setCloudStatus("checking");
+    setWorkspaceLoadVersion((version) => version + 1);
+  }, []);
 
   useEffect(() => {
     const syncRoute = () => setRoute(getPortalRoute(window.location.pathname));
@@ -10601,7 +10418,7 @@ export default function App() {
       return;
     }
     saveCollectionToCloud(accessToken, "courses", courses, "Admin");
-  }, [accessToken, courses, cloudStatus, portal]);
+  }, [accessToken, courses, cloudRetryVersion, cloudStatus, portal]);
 
   useEffect(() => {
     if (
@@ -10619,7 +10436,7 @@ export default function App() {
       faculty,
       portal === "Teacher" ? "Teacher" : "Admin",
     );
-  }, [accessToken, faculty, cloudStatus, portal]);
+  }, [accessToken, cloudRetryVersion, faculty, cloudStatus, portal]);
 
   useEffect(() => {
     if (
@@ -10632,7 +10449,7 @@ export default function App() {
       return;
     }
     saveCollectionToCloud(accessToken, "rooms", rooms, "Admin");
-  }, [accessToken, rooms, cloudStatus, portal]);
+  }, [accessToken, cloudRetryVersion, rooms, cloudStatus, portal]);
 
   useEffect(() => {
     if (
@@ -10645,7 +10462,7 @@ export default function App() {
       return;
     }
     saveCollectionToCloud(accessToken, "events", events, "Admin");
-  }, [accessToken, events, cloudStatus, portal]);
+  }, [accessToken, cloudRetryVersion, events, cloudStatus, portal]);
 
   useEffect(() => {
     const settings = {
@@ -10680,6 +10497,7 @@ export default function App() {
     uploadedSpreadsheets,
     timingTemplate,
     academicProgrammes,
+    cloudRetryVersion,
     cloudStatus,
     portal,
   ]);
@@ -10829,6 +10647,8 @@ export default function App() {
         setSemesterEndDate={setSemesterEndDate}
         cloudStatus={cloudStatus}
         autoSaveStatus={autoSaveStatus}
+        onRetryCloudSync={handleRetryCloudSync}
+        onReloadCloudWorkspace={handleReloadCloudWorkspace}
         uploadedSpreadsheets={uploadedSpreadsheets}
         setUploadedSpreadsheets={setUploadedSpreadsheets}
         timingTemplate={timingTemplate}
