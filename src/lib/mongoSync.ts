@@ -4,6 +4,7 @@ import type { TimingTemplateConfig } from "./timingTemplate";
 
 export type CloudCollection = "courses" | "faculty" | "rooms" | "events" | "settings";
 export type AutoSaveStatus = "idle" | "saving" | "saved" | "error" | "conflict";
+type WorkspacePortalRole = "Teacher" | "Admin";
 
 export interface UploadedSpreadsheetRecord {
   key: "courses" | "lecturers" | "rooms";
@@ -104,8 +105,14 @@ function setCollectionStatus(collection: CloudCollection, status: AutoSaveStatus
 export async function fetchWorkspaceFromCloud(
   accessToken: string | null,
   signal?: AbortSignal,
+  portalRole?: WorkspacePortalRole,
 ): Promise<CloudWorkspacePayload> {
-  const headers: HeadersInit = accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
+  const headers: HeadersInit = accessToken
+    ? {
+        Authorization: `Bearer ${accessToken}`,
+        ...(portalRole ? { "X-Workspace-Role": portalRole } : {}),
+      }
+    : {};
   const response = await fetch("/api/workspace", {
     method: "GET",
     headers,
@@ -140,6 +147,7 @@ export function saveCollectionToCloud(
   accessToken: string,
   collection: CloudCollection,
   data: unknown,
+  portalRole: WorkspacePortalRole,
   delayMs = 350,
 ): void {
   if (!accessToken) return;
@@ -166,6 +174,7 @@ export function saveCollectionToCloud(
             headers: {
               "Content-Type": "application/json",
               Authorization: `Bearer ${accessToken}`,
+              "X-Workspace-Role": portalRole,
             },
             body: JSON.stringify({
               collection,

@@ -2981,7 +2981,11 @@ function Login({
           try {
             const response = await fetch("/api/auth", {
               method: "POST",
-              headers: { Authorization: `Bearer ${resp.access_token}` },
+              headers: {
+                Authorization: `Bearer ${resp.access_token}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({ portalRole: requiredRole }),
               cache: "no-store",
             });
             const result = (await response.json().catch(() => ({}))) as {
@@ -10444,7 +10448,11 @@ export default function App() {
     cloudHydratedRef.current = false;
     lastCloudDataRef.current = {};
     setCloudStatus("checking");
-    fetchWorkspaceFromCloud(accessToken, controller.signal)
+    fetchWorkspaceFromCloud(
+      accessToken,
+      controller.signal,
+      portal === "Admin" || portal === "Teacher" ? portal : undefined,
+    )
       .then((payload) => {
         if (!active) return;
         let repairedCloudEvents: TimetableEvent[] | undefined;
@@ -10590,7 +10598,7 @@ export default function App() {
     ) {
       return;
     }
-    saveCollectionToCloud(accessToken, "courses", courses);
+    saveCollectionToCloud(accessToken, "courses", courses, "Admin");
   }, [accessToken, courses, cloudStatus, portal]);
 
   useEffect(() => {
@@ -10603,7 +10611,12 @@ export default function App() {
     ) {
       return;
     }
-    saveCollectionToCloud(accessToken, "faculty", faculty);
+    saveCollectionToCloud(
+      accessToken,
+      "faculty",
+      faculty,
+      portal === "Teacher" ? "Teacher" : "Admin",
+    );
   }, [accessToken, faculty, cloudStatus, portal]);
 
   useEffect(() => {
@@ -10616,7 +10629,7 @@ export default function App() {
     ) {
       return;
     }
-    saveCollectionToCloud(accessToken, "rooms", rooms);
+    saveCollectionToCloud(accessToken, "rooms", rooms, "Admin");
   }, [accessToken, rooms, cloudStatus, portal]);
 
   useEffect(() => {
@@ -10629,7 +10642,7 @@ export default function App() {
     ) {
       return;
     }
-    saveCollectionToCloud(accessToken, "events", events);
+    saveCollectionToCloud(accessToken, "events", events, "Admin");
   }, [accessToken, events, cloudStatus, portal]);
 
   useEffect(() => {
@@ -10653,7 +10666,7 @@ export default function App() {
     ) {
       return;
     }
-    saveCollectionToCloud(accessToken, "settings", settings);
+    saveCollectionToCloud(accessToken, "settings", settings, "Admin");
   }, [
     accessToken,
     academicYear,

@@ -19,6 +19,7 @@ type WorkspaceSnapshot = Document & {
 };
 export type WorkspaceRole = "Student" | "Teacher" | "Admin";
 export type WorkspaceIdentity = { email: string; role: WorkspaceRole };
+type WorkspacePortalRole = Exclude<WorkspaceRole, "Student">;
 
 export class WorkspaceAuthError extends Error {
   readonly status: number;
@@ -48,11 +49,48 @@ function normalizeEmail(value: unknown): string {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
 
-async function getRoleForEmail(email: string, client: MongoClient): Promise<WorkspaceRole> {
+export function resolveWorkspaceRole(
+  isAdmin: boolean,
+  isTeacher: boolean,
+  requestedRole?: WorkspacePortalRole,
+): WorkspaceRole {
+  if (requestedRole === "Admin") {
+    if (!isAdmin) {
+      throw new WorkspaceAuthError("This account is not authorized for the Admin portal.", 403);
+    }
+    return "Admin";
+  }
+  if (requestedRole === "Teacher") {
+    if (!isTeacher) {
+      throw new WorkspaceAuthError(
+        "Your email must be listed on your lecturer record to use the Lecturer portal.",
+        403,
+      );
+    }
+    return "Teacher";
+  }
+  if (isAdmin) return "Admin";
+  return isTeacher ? "Teacher" : "Student";
+}
+
+function parseWorkspacePortalRole(value: unknown): WorkspacePortalRole | undefined {
+  if (value === undefined) return undefined;
+  if (value === "Teacher" || value === "Admin") return value;
+  throw new WorkspaceAuthError("Select the Lecturer or Admin portal.", 400);
+}
+
+async function getRoleForEmail(
+  email: string,
+  client: MongoClient,
+  requestedRole?: WorkspacePortalRole,
+): Promise<WorkspaceRole> {
   const admins = new Set(
     (process.env.ADMIN_EMAILS || "").split(",").map(normalizeEmail).filter(Boolean),
   );
-  if (admins.has(email)) return "Admin";
+  const isAdmin = admins.has(email);
+  if (requestedRole === "Admin" || (!requestedRole && isAdmin)) {
+    return resolveWorkspaceRole(isAdmin, false, requestedRole);
+  }
 
   const db = client.db(DB_NAME);
   const snapshot = await db
@@ -64,14 +102,17 @@ async function getRoleForEmail(email: string, client: MongoClient): Promise<Work
         .collection("faculty")
         .find({}, { projection: { email: 1, _id: 0 } })
         .toArray();
-  return faculty.some((member) => isRecord(member) && normalizeEmail(member.email) === email)
-    ? "Teacher"
-    : "Student";
+  const isTeacher = faculty.some(
+    (member) => isRecord(member) && normalizeEmail(member.email) === email,
+  );
+  return resolveWorkspaceRole(isAdmin, isTeacher, requestedRole);
 }
 
 export async function resolveWorkspaceIdentity(
   authorization: string | undefined,
+  requestedRoleInput?: unknown,
 ): Promise<WorkspaceIdentity> {
+  const requestedRole = parseWorkspacePortalRole(requestedRoleInput);
   const token = /^Bearer\s+([^\s]+)$/i.exec(authorization || "")?.[1];
   if (!token) {
     throw new WorkspaceAuthError("Sign in with your Academic City Google account.", 401);
@@ -105,17 +146,22 @@ export async function resolveWorkspaceIdentity(
   }
 
   const client = await clientPromise;
-  return { email, role: await getRoleForEmail(email, client) };
+  return { email, role: await getRoleForEmail(email, client, requestedRole) };
 }
 
 export async function resolveWorkspaceRequestIdentity(
   method: string,
   authorization: string | undefined,
+  requestedRoleInput?: unknown,
 ): Promise<WorkspaceIdentity> {
+  const requestedRole = parseWorkspacePortalRole(requestedRoleInput);
   if (method === "GET" && !authorization) {
+    if (requestedRole) {
+      throw new WorkspaceAuthError("Sign in before choosing a staff portal.", 401);
+    }
     return { email: "", role: "Student" };
   }
-  return resolveWorkspaceIdentity(authorization);
+  return resolveWorkspaceIdentity(authorization, requestedRole);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -312,12 +358,13 @@ export function mergeTeacherUnavailability(
 export async function handleAuthRequest(
   method: string,
   authorization?: string,
+  requestedRole?: unknown,
 ): Promise<{ status: number; payload: Record<string, unknown> }> {
   if (method !== "POST") {
     return { status: 405, payload: { error: "Method not allowed." } };
   }
   try {
-    const identity = await resolveWorkspaceIdentity(authorization);
+    const identity = await resolveWorkspaceIdentity(authorization, requestedRole);
     return { status: 200, payload: { email: identity.email, role: identity.role } };
   } catch (error) {
     if (error instanceof WorkspaceAuthError) {
@@ -331,6 +378,7 @@ export async function handleWorkspaceRequest(
   method: string,
   body?: unknown,
   authorization?: string,
+  requestedRole?: unknown,
 ): Promise<{ status: number; payload: Record<string, unknown> }> {
   if (method !== "GET" && method !== "PUT" && method !== "POST") {
     return { status: 405, payload: { error: "Method not allowed." } };
@@ -338,7 +386,7 @@ export async function handleWorkspaceRequest(
 
   let identity: WorkspaceIdentity;
   try {
-    identity = await resolveWorkspaceRequestIdentity(method, authorization);
+    identity = await resolveWorkspaceRequestIdentity(method, authorization, requestedRole);
   } catch (error) {
     if (error instanceof WorkspaceAuthError) {
       return { status: error.status, payload: { error: error.message } };
@@ -514,6 +562,7 @@ export default async function handler(req: any, res: any) {
       req.method || "GET",
       req.body,
       req.headers?.authorization,
+      req.headers?.["x-workspace-role"],
     );
     outcome = result.status < 400 ? "success" : "error";
     res.setHeader("Cache-Control", "no-store");

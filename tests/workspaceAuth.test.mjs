@@ -3,11 +3,28 @@ import test from "node:test";
 import {
   mergeTeacherUnavailability,
   redactFacultyForRole,
+  resolveWorkspaceRole,
   resolveWorkspaceIdentity,
   resolveWorkspaceRequestIdentity,
   sanitizePublicStudentWorkspace,
   WorkspaceAuthError,
 } from "../api/workspace.ts";
+
+test("a dual-role account can select Teacher only when its faculty record matches", () => {
+  assert.equal(resolveWorkspaceRole(true, true, "Admin"), "Admin");
+  assert.equal(resolveWorkspaceRole(true, true, "Teacher"), "Teacher");
+
+  assert.throws(() => resolveWorkspaceRole(true, false, "Teacher"), (error) => {
+    assert.ok(error instanceof WorkspaceAuthError);
+    assert.equal(error.status, 403);
+    return true;
+  });
+  assert.throws(() => resolveWorkspaceRole(false, true, "Admin"), (error) => {
+    assert.ok(error instanceof WorkspaceAuthError);
+    assert.equal(error.status, 403);
+    return true;
+  });
+});
 
 test("requires a bearer token before contacting Google", async () => {
   await assert.rejects(resolveWorkspaceIdentity(undefined), (error) => {
@@ -28,6 +45,14 @@ test("allows an unauthenticated student read but still requires authentication f
     assert.equal(error.status, 401);
     return true;
   });
+  await assert.rejects(
+    resolveWorkspaceRequestIdentity("GET", undefined, "Teacher"),
+    (error) => {
+      assert.ok(error instanceof WorkspaceAuthError);
+      assert.equal(error.status, 401);
+      return true;
+    },
+  );
 });
 
 test("does not downgrade an invalid bearer token to public student access", async () => {

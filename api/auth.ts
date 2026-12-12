@@ -8,6 +8,7 @@ export default async function handler(req: any, res: any) {
     const result = await handleAuthRequest(
       req.method || "GET",
       typeof req.headers?.authorization === "string" ? req.headers.authorization : undefined,
+      req.body?.portalRole,
     );
     outcome = result.status < 400 ? "success" : "error";
     res.setHeader("Cache-Control", "no-store");

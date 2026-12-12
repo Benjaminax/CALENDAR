@@ -522,6 +522,7 @@ function mongoWorkspaceDevPlugin(): Plugin {
             req.method || "GET",
             body,
             typeof req.headers.authorization === "string" ? req.headers.authorization : undefined,
+            req.headers["x-workspace-role"],
           );
           res.statusCode = result.status;
           res.setHeader("Content-Type", "application/json");
@@ -543,9 +544,20 @@ function mongoWorkspaceDevPlugin(): Plugin {
       server.middlewares.use("/api/auth", async (req, res) => {
         try {
           const { handleAuthRequest } = await server.ssrLoadModule("/api/workspace.ts");
+          const chunks: Buffer[] = [];
+          for await (const chunk of req) {
+            chunks.push(Buffer.from(chunk));
+          }
+          const raw = Buffer.concat(chunks).toString("utf8");
+          const body: unknown = raw ? JSON.parse(raw) : {};
+          const portalRole =
+            body && typeof body === "object" && "portalRole" in body
+              ? body.portalRole
+              : undefined;
           const result = await handleAuthRequest(
             req.method || "GET",
             typeof req.headers.authorization === "string" ? req.headers.authorization : undefined,
+            portalRole,
           );
           res.statusCode = result.status;
           res.setHeader("Content-Type", "application/json");
