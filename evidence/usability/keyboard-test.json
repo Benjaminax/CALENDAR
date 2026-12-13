@@ -1,0 +1,14 @@
+{
+  "url": "http://127.0.0.1:8443/student",
+  "timestamp": "2026-12-13T10:02:00Z",
+  "tester": "Automated keyboard-only check by Copilot",
+  "method": "Tab and Shift+Tab navigation with no pointer input",
+  "viewport": {
+    "width": 390,
+    "height": 844
+  },
+  "sequenceLength": 18,
+  "allControlsVisible": true,
+  "allFocusIndicatorsVisible": true,
+  "result": "Passed"
+}

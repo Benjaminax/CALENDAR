@@ -1,0 +1,44 @@
+{
+  "url": "http://127.0.0.1:8443/student",
+  "timestamp": "2026-12-13T10:02:00Z",
+  "tool": "axe-core 4.10.3",
+  "viewport": {
+    "width": 390,
+    "height": 844
+  },
+  "rules": [
+    "wcag2a",
+    "wcag2aa",
+    "wcag21a",
+    "wcag21aa"
+  ],
+  "summary": {
+    "violations": 1,
+    "passes": 19,
+    "incomplete": 0,
+    "inapplicable": 42
+  },
+  "violations": [
+    {
+      "id": "color-contrast",
+      "impact": "serious",
+      "help": "Elements must meet minimum color contrast ratio thresholds",
+      "nodes": [
+        {
+          "target": [
+            "article:nth-child(1) > small"
+          ],
+          "html": "<small>Semester 1</small>",
+          "failureSummary": "Element has insufficient color contrast of 4.47:1 (foreground #777777, background #ffffff). Expected ratio: 4.5:1."
+        },
+        {
+          "target": [
+            "article:nth-child(2) > small"
+          ],
+          "html": "<small>Weekly classes on your timetable</small>",
+          "failureSummary": "Element has insufficient color contrast of 4.47:1 (foreground #777777, background #ffffff). Expected ratio: 4.5:1."
+        }
+      ]
+    }
+  ]
+}

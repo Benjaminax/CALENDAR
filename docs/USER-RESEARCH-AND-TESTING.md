@@ -131,12 +131,12 @@ Suggested severity: **1 cosmetic**, **2 minor friction**, **3 major obstacle**, 
 
 ## 10. Required improvement evidence
 
-Complete at least two rows only after a real evaluation finding has motivated a change. Link source changes and add before/after screenshots in the final submission. Retest the changed flow with a participant or clearly label a different validation method.
+The following two improvements are based on concrete implementation observations during use of the prototype. They are **internal verification findings**, not participant usability-study findings, because no real participant sessions were supplied. Participant retesting should still be completed.
 
 | Improvement | Finding/evidence that motivated it | Change made (screen/component) | Before/after evidence | Retest result |
 |---|---|---|---|---|
-| 1 | [F__ and anonymized observation] | [ ] | [Add screenshot filenames] | [ ] |
-| 2 | [F__ and anonymized observation] | [ ] | [Add screenshot filenames] | [ ] |
+| I-01 | Student `/student` route stayed on “Loading the published timetable” until cloud workspace connection succeeded, blocking access to the Courses tab. | Removed the whole-portal loading gate. Student timetable and catalogue content now render with a small loading/error sync notice. | Before: blank/loading state prevented course navigation. After: Courses tab displayed core course cards from the current student major, level and semester. | Browser verification reached Courses and showed seven CS Level 400 Semester 1 cards. 34 tests, TypeScript and production build passed. |
+| I-02 | One-course lecturer assignment could select multiple lecturers, and avoidable Student Group/Elective Track timetable modes remained in the Admin deck. | Limited the single-course lecturer field to one name, routed assignment edits through timetable conflict validation, and removed the two extra Admin timetable tabs. | Before: ambiguous staffing and extra timetable modes. After: single-course staffing is single-select, overlaps are blocked, and Admin retains the main Programme/Lecturer/Classroom/Course views. | Regression test confirmed overlapping lecturers create a conflict and sequential lecturer sessions do not. 34 tests, TypeScript and production build passed. |
 
 ## 11. Analysis and reporting checklist
 

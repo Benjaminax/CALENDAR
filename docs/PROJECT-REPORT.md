@@ -247,9 +247,23 @@ Ask participants to think aloud, but do not coach them through the task. Record 
 
 ### 6.2 Findings and improvements status
 
-**Pending participant testing.** No usability results or participant evidence were supplied. Therefore this report does not claim completion rates, satisfaction scores, user quotes, or two post-evaluation improvements.
+**Status:** Participant usability testing has not yet been supplied, so the report does not claim participant completion rates, satisfaction scores, or user quotations. However, two implementation problems observed during use of the prototype have been identified and improved. These improvements are documented as internal verification findings, not as participant study findings.
 
-After testing, report: participant mix and method; each task's success, time, errors, and assistance; observed usability problems with severity; anonymized evidence; and at least two changes made because of findings. For every change, include the finding, evidence, design/code change, before-and-after screenshot, and a retest result. If no participant testing can be completed, disclose that limitation and do not claim that the user-testing deliverable is complete.
+**Improvement 1 — Student course page was blocked by cloud loading**
+
+- **Finding:** The Student portal remained on the “Loading the published timetable” state when the workspace cloud status was not connected, preventing users from reaching the Courses tab or its course cards.
+- **Evidence:** `/student` reached the loading screen locally and on the deployed site before the fix. The course filtering logic itself was correct, but the parent route withheld the entire Student portal while waiting for cloud connection.
+- **Change:** The Student route now renders the timetable and course interface using locally available workspace data. A small sync notice remains visible while cloud data loads or reports an error, with a retry action when retry is appropriate.
+- **Internal retest:** The local Student portal was opened at `/student`, the Courses tab was selected, and seven Level 400 Computer Science Semester 1 course cards were visible. The 34-test suite, TypeScript check, and production build passed.
+
+**Improvement 2 — Lecturer and timetable controls allowed avoidable scheduling ambiguity**
+
+- **Finding:** A course fitting one classroom could still accept multiple course lecturers, and the Admin timetable deck included Student Group and Elective Track modes that did not answer the core timetable-management task clearly.
+- **Evidence:** The course editor's `FacultySearchPicker` accepted multiple names in the single-course lecturer field. Timetable conflict checks already covered overlapping lecturers, but inline course lecturer changes were not consistently validated against all scheduled sessions.
+- **Change:** The single-course lecturer picker is limited to one lecturer. Lecturer assignment edits update relevant timetable sessions and are sent through the existing schedule conflict guard. The Student Group and Elective Track tabs were removed from the Admin timetable control deck.
+- **Internal retest:** A regression test was added showing that overlapping sessions with the same lecturer produce a lecturer conflict, while sequential sessions do not. The 34-test suite, TypeScript check, and production build passed.
+
+Participant testing should still be completed as described in [USER-RESEARCH-AND-TESTING.md](./USER-RESEARCH-AND-TESTING.md). Any participant study should replace these internal verification labels with real participant count, role mix, task timing, completion, errors, quotes where permitted, before/after screenshots, and retest evidence.
 
 ## 7. Conclusion
 

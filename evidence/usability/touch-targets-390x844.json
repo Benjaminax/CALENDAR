@@ -1,0 +1,81 @@
+{
+  "url": "http://127.0.0.1:8443/student",
+  "timestamp": "2026-12-13T10:02:00Z",
+  "viewport": {
+    "width": 390,
+    "height": 844
+  },
+  "minimumTarget": {
+    "width": 44,
+    "height": 44
+  },
+  "summary": {
+    "measured": 12,
+    "passed": 5,
+    "failed": 7
+  },
+  "failedTargets": [
+    {
+      "label": "Open navigation menu",
+      "width": 36,
+      "height": 36
+    },
+    {
+      "label": "Academic City University - Reload page",
+      "width": 93.6,
+      "height": 28
+    },
+    {
+      "label": "User Profile",
+      "width": 86.7,
+      "height": 32
+    },
+    {
+      "label": "Change portal",
+      "width": 36,
+      "height": 36
+    },
+    {
+      "label": "Select Major / Programme",
+      "width": 306,
+      "height": 34
+    },
+    {
+      "label": "Select Level",
+      "width": 306,
+      "height": 34
+    },
+    {
+      "label": "Show Timetable",
+      "width": 306,
+      "height": 40
+    }
+  ],
+  "passedTargets": [
+    {
+      "label": "View CS L400 Timetable",
+      "width": 356,
+      "height": 44
+    },
+    {
+      "label": "Home",
+      "width": 85,
+      "height": 50
+    },
+    {
+      "label": "Timetable",
+      "width": 85,
+      "height": 50
+    },
+    {
+      "label": "Courses",
+      "width": 85,
+      "height": 50
+    },
+    {
+      "label": "Export",
+      "width": 85,
+      "height": 50
+    }
+  ]
+}
