@@ -230,10 +230,12 @@ export function FacultySearchPicker({
   selectedNames,
   facultyMembers,
   onChange,
+  maxSelections = Number.POSITIVE_INFINITY,
 }: {
   selectedNames: string[];
   facultyMembers: FacultyMember[];
   onChange: (nextNames: string[]) => void;
+  maxSelections?: number;
 }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
@@ -248,7 +250,12 @@ export function FacultySearchPicker({
   });
 
   const addFaculty = (name: string) => {
-    if (!selected.has(name.trim().toLowerCase())) onChange([...selectedNames, name]);
+    if (
+      selectedNames.length < maxSelections &&
+      !selected.has(name.trim().toLowerCase())
+    ) {
+      onChange([...selectedNames, name]);
+    }
     setQuery("");
   };
 
@@ -275,8 +282,13 @@ export function FacultySearchPicker({
       <input
         type="text"
         aria-label="Search lecturers"
-        placeholder="Search lecturer to add..."
+        placeholder={
+          selectedNames.length >= maxSelections
+            ? "Lecturer already selected"
+            : "Search lecturer to add..."
+        }
         value={query}
+        disabled={selectedNames.length >= maxSelections}
         onFocus={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 160)}
         onChange={(event) => setQuery(event.target.value)}
@@ -779,6 +791,49 @@ export default function CourseSpreadsheetManager({
     field: keyof CourseData,
     value: string | number | boolean | string[] | CourseData["groupLecturers"],
   ) => {
+    const isLecturerAssignment =
+      field === "faculty" || field === "groupLecturers";
+
+    if (isLecturerAssignment) {
+      const course = courses.find((item) => item.code === code);
+      if (!course) return;
+
+      const nextCourse = { ...course, [field]: value };
+      const nextFaculty =
+        field === "faculty"
+          ? String(value)
+          : nextCourse.faculty;
+      const nextGroupLecturers =
+        field === "groupLecturers"
+          ? (value as CourseData["groupLecturers"])
+          : nextCourse.groupLecturers;
+      const courseCode = course.code.toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+      const assignmentUpdated = setEvents((previousEvents) =>
+        previousEvents.map((event) => {
+          const eventCode = event.code.toUpperCase().replace(/[^A-Z0-9]/g, "");
+          if (!eventCode.includes(courseCode)) return event;
+
+          const group = event.group && event.group !== "All" ? event.group : undefined;
+          return {
+            ...event,
+            person:
+              group
+                ? nextGroupLecturers?.[group]?.join("; ") || nextFaculty
+                : nextFaculty,
+          };
+        }),
+      );
+
+      if (!assignmentUpdated) {
+        onNotify(
+          "Lecturer assignment blocked because it overlaps another scheduled class.",
+          "error",
+        );
+        return;
+      }
+    }
+
     setCourses((prev) =>
       prev.map((course) => {
         if (course.code === code) {
@@ -1927,6 +1982,7 @@ export default function CourseSpreadsheetManager({
                                 <FacultySearchPicker
                                   selectedNames={getLecturerNames(c.faculty)}
                                   facultyMembers={facultyMembers}
+                                  maxSelections={1}
                                   onChange={(names) =>
                                     handleCellChange(
                                       c.code,

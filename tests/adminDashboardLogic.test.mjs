@@ -5,7 +5,10 @@ import {
   isRoomCompatibleWithCourse,
   reassignEventsFromUnavailableRooms,
 } from "../src/lib/roomAvailability.ts";
-import { getTimetableScheduleIntegrity } from "../src/lib/timetableConflicts.ts";
+import {
+  getTimetableScheduleConflicts,
+  getTimetableScheduleIntegrity,
+} from "../src/lib/timetableConflicts.ts";
 import { getNextClassOccurrence } from "../src/lib/nextClass.ts";
 import { computeTimingGrid } from "../src/lib/timingTemplate.ts";
 import {
@@ -376,6 +379,29 @@ test("timetable health counts unique affected sessions rather than conflict pair
   assert.equal(summary.affectedSessionCount, 2);
   assert.equal(summary.conflictFreeSessionCount, 2);
   assert.equal(summary.healthPercentage, 50);
+});
+
+test("a lecturer cannot handle overlapping classes", () => {
+  const overlapping = [
+    createEvent({ id: "first", person: "Lecturer One" }),
+    createEvent({
+      id: "second",
+      start: 0,
+      person: "Lecturer One",
+      room: "A102",
+      major: "IT",
+    }),
+  ];
+  const sequential = [
+    createEvent({ id: "first", person: "Lecturer One" }),
+    createEvent({ id: "second", start: 1, person: "Lecturer One", major: "IT" }),
+  ];
+
+  assert.deepEqual(
+    getTimetableScheduleConflicts(overlapping).map((conflict) => conflict.type),
+    ["lecturer"],
+  );
+  assert.deepEqual(getTimetableScheduleConflicts(sequential), []);
 });
 
 test("next-class countdown selects the next class using Ghana time", () => {

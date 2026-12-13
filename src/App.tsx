@@ -3455,7 +3455,7 @@ function AdminPortal({
 
   // Timetables view mode state
   const [viewMode, setViewMode] = useSessionState<
-    "programme" | "lecturer" | "classroom" | "course" | "group" | "elective"
+    "programme" | "lecturer" | "classroom" | "course"
   >(
     "ac_admin_timetable_view",
     "programme",
@@ -3463,9 +3463,7 @@ function AdminPortal({
       value === "programme" ||
       value === "lecturer" ||
       value === "classroom" ||
-      value === "course" ||
-      value === "group" ||
-      value === "elective",
+      value === "course",
   );
   const [selectedMajor, setSelectedMajor] = useSessionState<Programme>(
     "ac_admin_timetable_major",
@@ -3547,9 +3545,6 @@ function AdminPortal({
     "",
     (value) => typeof value === "string",
   );
-  const [selectedStudentGroup, setSelectedStudentGroup] = useSessionState<
-    "All" | "Group A" | "Group B"
-  >("ac_admin_timetable_group", "All", (value) => value === "All" || value === "Group A" || value === "Group B");
   const timetableRef = useRef<HTMLElement | null>(null);
   const [studentCalendarApp, setStudentCalendarApp] = useState<"google" | "apple">("google");
   const classroomOptions = useMemo(
@@ -4094,14 +4089,8 @@ function AdminPortal({
           selectedCourseCode &&
           normalizeCourseIdentifier(event.code) === normalizeCourseIdentifier(selectedCourseCode),
       );
-    } else if (viewMode === "group") {
-      return activeSemesterEvents.filter((event) => event.group === selectedStudentGroup);
     } else {
-      return activeSemesterEvents.filter((event) =>
-        selectedAdminElective === "core"
-          ? !event.electiveTracks?.length
-          : event.electiveTracks?.includes(selectedAdminElective),
-      );
+      return activeSemesterEvents;
     }
   }, [
     events,
@@ -4116,8 +4105,6 @@ function AdminPortal({
     selectedLecturerMember,
     selectedRoom,
     selectedCourseCode,
-    selectedStudentGroup,
-    selectedAdminElective,
   ]);
   const selectedAdminSemesterKey = selectedAdminSemester === 1 ? "semester1" : "semester2";
   const adminElectiveScope = `${selectedMajor}:${selectedLevel}:${currentSemester}`;
@@ -5881,22 +5868,6 @@ function AdminPortal({
                     <Icon name="book-open-01" />
                     <span>Course</span>
                   </button>
-                  <button
-                    type="button"
-                    className={`tt-tab-btn ${viewMode === "group" ? "active" : ""}`}
-                    onClick={() => setViewMode("group")}
-                  >
-                    <Icon name="user-group-02" />
-                    <span>Student Group</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`tt-tab-btn ${viewMode === "elective" ? "active" : ""}`}
-                    onClick={() => setViewMode("elective")}
-                  >
-                    <Icon name="book-open-01" />
-                    <span>Elective Track</span>
-                  </button>
                 </div>
 
                 <div className="tt-deck-actions">
@@ -6149,41 +6120,6 @@ function AdminPortal({
                     </select>
                   </div>
                 )}
-                {viewMode === "group" && (
-                  <div className="tt-filter-item">
-                    <span className="tt-filter-label">Student group</span>
-                    <select
-                      className="tt-filter-select"
-                      value={selectedStudentGroup}
-                      onChange={(event) =>
-                        setSelectedStudentGroup(
-                          event.target.value as "All" | "Group A" | "Group B",
-                        )
-                      }
-                    >
-                      <option value="All">All students</option>
-                      <option value="Group A">Group A</option>
-                      <option value="Group B">Group B</option>
-                    </select>
-                  </div>
-                )}
-                {viewMode === "elective" && (
-                  <div className="tt-filter-item">
-                    <span className="tt-filter-label">Elective track</span>
-                    <select
-                      className="tt-filter-select"
-                      value={selectedAdminElective}
-                      onChange={(event) => setSelectedAdminElective(event.target.value)}
-                    >
-                      <option value="core">Core courses</option>
-                      {safeElectiveTracks.map((track) => (
-                        <option key={`${track.major}-${track.name}`} value={track.name}>
-                          {track.name} ({track.major})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
               </div>
             </div>
 
@@ -6317,11 +6253,7 @@ function AdminPortal({
                         ? `Faculty Timetable: ${selectedLecturerMember?.name ?? "Select a lecturer"}`
                         : viewMode === "classroom"
                           ? `Classroom Occupancy: ${selectedRoom}`
-                          : viewMode === "course"
-                            ? `Course Timetable: ${selectedCourseCode || "Select a course"}`
-                            : viewMode === "group"
-                              ? `Student Group Timetable: ${selectedStudentGroup}`
-                              : `Elective Track Timetable: ${selectedAdminElective}`}
+                          : `Course Timetable: ${selectedCourseCode || "Select a course"}`}
                   </strong>
                   <span>
                     {currentSemester} · {academicYear} Academic Year · {timeSlots.length} Daily
