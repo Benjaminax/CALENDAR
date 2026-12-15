@@ -12,9 +12,13 @@ import type {
   TimetableEventsSetter,
 } from "../App";
 import { inferCourseLevel } from "../lib/csvSpreadsheetUtils";
-import type {
-  AcademicProgrammeRecord,
-  ProgrammeDegreeType,
+import {
+  ALL_ACADEMIC_LEVELS,
+  getDefaultLevelsForDegreeType,
+  getProgrammeDurationInfo,
+  isMastersDegreeType,
+  type AcademicProgrammeRecord,
+  type ProgrammeDegreeType,
 } from "../lib/academicProgrammes";
 import {
   hasElectiveTrackPopulation,
@@ -91,6 +95,8 @@ export default function TimetableAutoGeneratorModal({
     degreeType: ProgrammeDegreeType;
     department: string;
     levels: AcademicLevel[];
+    durationYears: number;
+    semestersPerYear: number;
     structureMode: "Repeat" | "Progressive";
     startingLevel: AcademicLevel;
   } | null>(null);
@@ -144,13 +150,16 @@ export default function TimetableAutoGeneratorModal({
       name: "",
       degreeType: "BSC",
       department: "",
-      levels: ["100"],
+      levels: ["100", "200", "300", "400"],
+      durationYears: 4,
+      semestersPerYear: 2,
       structureMode: "Progressive",
       startingLevel: "100",
     });
   };
 
   const startEditingMajor = (programme: AcademicProgrammeRecord) => {
+    const durationInfo = getProgrammeDurationInfo(programme);
     setEditingMajorCode(programme.code);
     setMajorDraft({
       code: programme.code,
@@ -158,8 +167,10 @@ export default function TimetableAutoGeneratorModal({
       degreeType: programme.degreeType,
       department: programme.department,
       levels: [...programme.levels],
+      durationYears: durationInfo.years,
+      semestersPerYear: durationInfo.semestersPerYear,
       structureMode: programme.structureMode ?? "Progressive",
-      startingLevel: programme.startingLevel ?? "100",
+      startingLevel: programme.startingLevel ?? durationInfo.startingLevel,
     });
   };
 
@@ -189,22 +200,20 @@ export default function TimetableAutoGeneratorModal({
       (programme) => programme.code === editingMajorCode,
     );
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    const sortedLevels = [...majorDraft.levels].sort((a, b) => Number(a) - Number(b));
     const updatedMajor: AcademicProgrammeRecord = {
       code,
       name,
       department,
       degreeType: majorDraft.degreeType,
       catalogueId: existing?.catalogueId ?? `${majorDraft.degreeType.toLowerCase()}-${slug}`,
-      levels: majorDraft.levels,
+      levels: sortedLevels,
+      durationYears: Math.max(1, Math.min(6, Math.round(majorDraft.durationYears) || 1)),
+      semestersPerYear: Math.max(1, Math.min(3, Math.round(majorDraft.semestersPerYear) || 2)),
       structureMode: majorDraft.structureMode,
       startingLevel: majorDraft.startingLevel,
       levelCourseCodes: existing?.levelCourseCodes ?? {},
-      studentCounts: existing?.studentCounts ?? {
-        "100": 0,
-        "200": 0,
-        "300": 0,
-        "400": 0,
-      },
+      studentCounts: existing?.studentCounts ?? {},
     };
 
     setAcademicProgrammes((previous) =>
@@ -330,9 +339,8 @@ export default function TimetableAutoGeneratorModal({
   );
 
   const getCourseLevels = (course: CourseData): AcademicLevel[] => {
-    const levels = getCourseLevelsFromData(course).filter(
-      (level): level is AcademicLevel =>
-        level === "100" || level === "200" || level === "300" || level === "400",
+    const levels = getCourseLevelsFromData(course).filter((level): level is AcademicLevel =>
+      ALL_ACADEMIC_LEVELS.includes(level as AcademicLevel),
     );
     return levels.length > 0 ? levels : [inferCourseLevel(course.code)];
   };
@@ -1047,11 +1055,13 @@ export default function TimetableAutoGeneratorModal({
                 onChange={(e) => setSelectedLevel(e.target.value as AcademicLevel | "All")}
                 className="modal-select-input"
               >
-                <option value="All">All Levels (100, 200, 300, 400)</option>
+                <option value="All">All Levels (100–600)</option>
                 <option value="100">Level 100 (First Year)</option>
                 <option value="200">Level 200 (Second Year)</option>
                 <option value="300">Level 300 (Third Year)</option>
                 <option value="400">Level 400 (Final Year)</option>
+                <option value="500">Level 500 (Masters Year 1)</option>
+                <option value="600">Level 600 (Masters Year 2)</option>
               </select>
             </div>
 
@@ -1134,14 +1144,14 @@ export default function TimetableAutoGeneratorModal({
             </p>
             <div className="auto-gen-population-toolbar">
               <div className="auto-gen-population-levels" aria-label="Enrollment level">
-                {(["100", "200", "300", "400"] as AcademicLevel[]).map((level) => (
+                {ALL_ACADEMIC_LEVELS.map((level) => (
                   <button
                     key={level}
                     type="button"
                     className={populationLevel === level ? "is-selected" : ""}
                     onClick={() => setPopulationLevel(level)}
                   >
-                    Level {level}
+                    {level === "500" || level === "600" ? `L${level} (MSc)` : `Level ${level}`}
                   </button>
                 ))}
               </div>
@@ -1168,13 +1178,18 @@ export default function TimetableAutoGeneratorModal({
             </div>
             {populationProgrammes.length > 0 ? (
               <div className="auto-gen-major-grid">
-                {populationProgrammes.map((programme) => (
-                  <div key={programme.code} className="auto-gen-population-card">
-                    <div className="auto-gen-population-card-heading">
-                      <span title={programme.name}>
-                        <strong>{programme.code}</strong>
-                        <small>{programme.name}</small>
-                      </span>
+                {populationProgrammes.map((programme) => {
+                  const durationInfo = getProgrammeDurationInfo(programme);
+                  return (
+                    <div key={programme.code} className="auto-gen-population-card">
+                      <div className="auto-gen-population-card-heading">
+                        <span title={programme.name}>
+                          <strong>{programme.code}</strong>
+                          <small>
+                            {programme.name} · {durationInfo.years}y / {durationInfo.totalSemesters}{" "}
+                            sems
+                          </small>
+                        </span>
                       <button
                         type="button"
                         className="spreadsheet-btn"
@@ -1234,7 +1249,8 @@ export default function TimetableAutoGeneratorModal({
                       />
                     </label>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <p className="auto-gen-room-capacity-note">
@@ -1326,17 +1342,32 @@ export default function TimetableAutoGeneratorModal({
                     <span>Degree Type</span>
                     <select
                       value={majorDraft.degreeType}
-                      onChange={(e) =>
-                        setMajorDraft((draft) =>
-                          draft
-                            ? { ...draft, degreeType: e.target.value as ProgrammeDegreeType }
-                            : draft,
-                        )
-                      }
+                      onChange={(e) => {
+                        const nextType = e.target.value as ProgrammeDegreeType;
+                        setMajorDraft((draft) => {
+                          if (!draft) return draft;
+                          if (editingMajorCode !== "__new__") {
+                            return { ...draft, degreeType: nextType };
+                          }
+                          const nextLevels = getDefaultLevelsForDegreeType(nextType);
+                          const isMasters = isMastersDegreeType(nextType);
+                          return {
+                            ...draft,
+                            degreeType: nextType,
+                            levels: nextLevels,
+                            startingLevel: isMasters ? "500" : "100",
+                            durationYears: isMasters ? 2 : 4,
+                            semestersPerYear: 2,
+                          };
+                        });
+                      }}
                     >
                       <option value="BBA">BBA</option>
                       <option value="BA">BA</option>
                       <option value="BSC">BSc</option>
+                      <option value="MSC">MSc (Masters)</option>
+                      <option value="MBA">MBA (Masters)</option>
+                      <option value="MA">MA (Masters)</option>
                     </select>
                   </label>
                   <label>
@@ -1351,9 +1382,44 @@ export default function TimetableAutoGeneratorModal({
                     />
                   </label>
                 </div>
+                <div className="auto-gen-major-form-grid">
+                  <label>
+                    <span>Duration (Years)</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={6}
+                      value={majorDraft.durationYears}
+                      onChange={(e) =>
+                        setMajorDraft((draft) =>
+                          draft
+                            ? {
+                                ...draft,
+                                durationYears: Math.max(1, Math.min(6, Number(e.target.value) || 1)),
+                              }
+                            : draft,
+                        )
+                      }
+                    />
+                  </label>
+                  <label>
+                    <span>Semesters per Year</span>
+                    <select
+                      value={majorDraft.semestersPerYear}
+                      onChange={(e) =>
+                        setMajorDraft((draft) =>
+                          draft ? { ...draft, semestersPerYear: Number(e.target.value) || 2 } : draft,
+                        )
+                      }
+                    >
+                      <option value={2}>2 Semesters / Year ({majorDraft.durationYears * 2} total)</option>
+                      <option value={3}>3 Semesters / Year ({majorDraft.durationYears * 3} total)</option>
+                    </select>
+                  </label>
+                </div>
                 <fieldset className="auto-gen-major-levels">
                   <legend>Active levels</legend>
-                  {(["100", "200", "300", "400"] as AcademicLevel[]).map((level) => (
+                  {ALL_ACADEMIC_LEVELS.map((level) => (
                     <label key={level}>
                       <input
                         type="checkbox"
@@ -1407,7 +1473,7 @@ export default function TimetableAutoGeneratorModal({
                         )
                       }
                     >
-                      {(["100", "200", "300", "400"] as AcademicLevel[]).map((level) => (
+                      {ALL_ACADEMIC_LEVELS.map((level) => (
                         <option key={level} value={level}>
                           Level {level}
                         </option>

@@ -170,7 +170,7 @@ export default function AcademicRolloverModal({
       }
 
       onNotify(
-        `Academic Year Rollover executed! New Year: ${nextAcademicYear} · Semester 1. All cohorts advanced (L100 -> L200, L200 -> L300, L300 -> L400, L400 Graduated).`,
+        `Academic Year Rollover executed! New Year: ${nextAcademicYear} · Semester 1. Undergraduate (L100 -> L200 -> L300 -> L400 -> Graduated) and Masters (L500 -> L600 -> Graduated) cohorts advanced.`,
         "success",
       );
     }
@@ -278,8 +278,8 @@ export default function AcademicRolloverModal({
                       : "Advances from their Semester 1 into Summer Semester 2."}
                 </li>
                 <li>
-                  <strong>Portal Displays:</strong> All student and lecturer timetables, upcoming
-                  events, and exam schedules switch automatically to {nextSemester}.
+                  <strong>Portal Displays:</strong> All undergraduate and Masters timetables,
+                  upcoming events, and exam schedules switch automatically to {nextSemester}.
                 </li>
               </ul>
             </div>
@@ -321,6 +321,14 @@ export default function AcademicRolloverModal({
                 <li>
                   <strong>Level 400:</strong> Successfully graduated and archived into the alumni
                   register.
+                </li>
+                <li>
+                  <strong>Masters Year 1 (Level 500 &rarr; Level 600):</strong> Advances to{" "}
+                  <strong>Level 600</strong> (Graduate Qualifying Seminar, Electives, and MSc Thesis).
+                </li>
+                <li>
+                  <strong>Masters Year 2 (Level 600):</strong> Completes Thesis Phase II and
+                  graduates (2-year, 4-semester postgraduate cycle).
                 </li>
                 <li>
                   <strong>New Admissions:</strong> Fresh intake opens for incoming Level 100 Cohort

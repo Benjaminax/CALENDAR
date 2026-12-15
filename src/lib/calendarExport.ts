@@ -1,6 +1,8 @@
 import type { TimetableEvent } from "../App";
 import { getActiveTimingGrid } from "./timingTemplate.ts";
 
+export const DEFAULT_TEACHING_WEEKS = 12;
+
 export interface CalendarExportOptions {
   calendarName: string;
   semesterStartDate: string; // YYYY-MM-DD
@@ -42,6 +44,28 @@ function formatYMD(date: Date): string {
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
 }
 
+export function computeSemesterEndDate(startDateStr: string, teachingWeeks: number): string {
+  const startDate = parseYMD(startDateStr);
+  if (!startDate) return "";
+  const weeks = Math.max(1, Math.min(26, Math.round(Number(teachingWeeks) || DEFAULT_TEACHING_WEEKS)));
+  const endDate = new Date(startDate);
+  endDate.setDate(endDate.getDate() + weeks * 7 - 1);
+  return formatYMD(endDate);
+}
+
+export function computeTeachingWeeksFromDates(
+  startDateStr: string,
+  endDateStr: string,
+): number | null {
+  const startDate = parseYMD(startDateStr);
+  const endDate = parseYMD(endDateStr);
+  if (!startDate || !endDate || endDate < startDate) return null;
+  const startUtc = Date.UTC(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
+  const endUtc = Date.UTC(endDate.getFullYear(), endDate.getMonth(), endDate.getDate());
+  const inclusiveDays = Math.round((endUtc - startUtc) / 86_400_000) + 1;
+  return Math.max(1, Math.min(26, Math.ceil(inclusiveDays / 7)));
+}
+
 function formatICSDateTime(date: Date, hour: number, minute: number): string {
   return `${date.getFullYear()}${pad2(date.getMonth() + 1)}${pad2(date.getDate())}T${pad2(hour)}${pad2(minute)}00`;
 }
@@ -75,32 +99,36 @@ function getFirstOccurrenceDate(startDate: Date, eventDay: number): Date {
   return result;
 }
 
-function resolveSemesterDateRange(options: CalendarExportOptions): {
+export function resolveSemesterDateRange(options: CalendarExportOptions): {
   startStr: string;
   startDate: Date;
   endDate: Date;
   endStr: string;
   weeks: number;
 } {
-  const weeks = Math.max(1, Math.min(26, Number(options.teachingWeeks) || 14));
+  const requestedWeeks = Math.max(
+    1,
+    Math.min(26, Math.round(Number(options.teachingWeeks) || DEFAULT_TEACHING_WEEKS)),
+  );
   const parsedStart = parseYMD(options.semesterStartDate);
   const startDate = parsedStart ?? new Date();
   startDate.setHours(0, 0, 0, 0);
   const startStr = formatYMD(startDate);
 
   const computedEnd = new Date(startDate);
-  computedEnd.setDate(computedEnd.getDate() + weeks * 7 - 1);
+  computedEnd.setDate(computedEnd.getDate() + requestedWeeks * 7 - 1);
 
   const parsedEnd = parseYMD(options.semesterEndDate);
-  // Guard against stale semesterEndDate earlier than startDate producing an empty export.
-  const endDate =
-    parsedEnd && parsedEnd >= startDate && parsedEnd < computedEnd ? parsedEnd : computedEnd;
+  // Respect an explicit valid end date on or after startDate; fall back to requestedWeeks if missing or stale.
+  const endDate = parsedEnd && parsedEnd >= startDate ? parsedEnd : computedEnd;
+  const endStr = formatYMD(endDate);
+  const weeks = computeTeachingWeeksFromDates(startStr, endStr) ?? requestedWeeks;
 
   return {
     startStr,
     startDate,
     endDate,
-    endStr: formatYMD(endDate),
+    endStr,
     weeks,
   };
 }

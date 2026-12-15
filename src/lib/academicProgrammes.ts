@@ -1,3 +1,5 @@
+import academicCatalogue from "../data/academic-catalogue.json" with { type: "json" };
+
 export const ACADEMIC_PROGRAMMES = [
   {
     code: "AC",
@@ -101,12 +103,28 @@ export const ACADEMIC_PROGRAMMES = [
     name: "BSc Information Technology",
     department: "Informatics",
   },
+  {
+    code: "MDS",
+    catalogueId: "msc-data-science-analytics",
+    name: "MSc Data Science and Analytics",
+    department: "Computational Sciences",
+  },
+  {
+    code: "CYB",
+    catalogueId: "msc-cyber-security",
+    name: "MSc Cyber Security",
+    department: "Computational Sciences",
+  },
 ] as const;
 
 export type Programme = (typeof ACADEMIC_PROGRAMMES)[number]["code"];
 
-export type AcademicLevel = "100" | "200" | "300" | "400";
-export type ProgrammeDegreeType = "BBA" | "BA" | "BSC";
+export type AcademicLevel = "100" | "200" | "300" | "400" | "500" | "600";
+export type ProgrammeDegreeType = "BBA" | "BA" | "BSC" | "MSC" | "MBA" | "MA";
+
+export const UNDERGRADUATE_LEVELS: AcademicLevel[] = ["100", "200", "300", "400"];
+export const MASTERS_LEVELS: AcademicLevel[] = ["500", "600"];
+export const ALL_ACADEMIC_LEVELS: AcademicLevel[] = ["100", "200", "300", "400", "500", "600"];
 
 export interface AcademicProgrammeRecord {
   code: string;
@@ -115,13 +133,50 @@ export interface AcademicProgrammeRecord {
   department: string;
   degreeType: ProgrammeDegreeType;
   levels: AcademicLevel[];
-  studentCounts: Record<AcademicLevel, number>;
+  studentCounts: Partial<Record<AcademicLevel, number>>;
+  durationYears?: number;
+  semestersPerYear?: number;
+  teachingWeeksPerSemester?: number;
   structureMode?: "Repeat" | "Progressive";
   startingLevel?: AcademicLevel;
   levelCourseCodes?: Partial<Record<AcademicLevel, string[]>>;
 }
 
-const historicalStudentCounts: Record<string, Record<AcademicLevel, number>> = {
+export interface ProgrammeDurationInfo {
+  isMasters: boolean;
+  years: number;
+  semestersPerYear: number;
+  totalSemesters: number;
+  teachingWeeksPerSemester: number;
+  levels: AcademicLevel[];
+  startingLevel: AcademicLevel;
+  finalLevel: AcademicLevel;
+  progressionLabel: string;
+  summaryLabel: string;
+}
+
+export interface DefaultCatalogueCourseSeed {
+  code: string;
+  title: string;
+  department: string;
+  academicFaculty: string;
+  faculty: string;
+  credits: number;
+  lectureHours: number;
+  labHours: number;
+  enrollment: number;
+  sections: number;
+  requiresSplit: boolean;
+  level: AcademicLevel;
+  levels: AcademicLevel[];
+  semester: 1 | 2;
+  isCore: boolean;
+  universal: boolean;
+  programmes: string;
+  sessionSplit: string;
+}
+
+const historicalStudentCounts: Record<string, Partial<Record<AcademicLevel, number>>> = {
   AC: { "100": 8, "200": 18, "300": 5, "400": 5 },
   BF: { "100": 10, "200": 13, "300": 10, "400": 8 },
   EP: { "100": 12, "200": 18, "300": 14, "400": 11 },
@@ -139,19 +194,175 @@ const historicalStudentCounts: Record<string, Record<AcademicLevel, number>> = {
   CS: { "100": 47, "200": 49, "300": 51, "400": 33 },
   AI: { "100": 12, "200": 4, "300": 4, "400": 5 },
   IT: { "100": 25, "200": 40, "300": 29, "400": 11 },
+  MDS: { "500": 15, "600": 12 },
+  CYB: { "500": 15, "600": 12 },
 };
 
+export function isMastersDegreeType(degreeType: ProgrammeDegreeType | string | undefined): boolean {
+  return degreeType === "MSC" || degreeType === "MBA" || degreeType === "MA";
+}
+
+export function isMastersProgramme(
+  programme: Partial<Pick<AcademicProgrammeRecord, "degreeType" | "levels">>,
+): boolean {
+  if (isMastersDegreeType(programme.degreeType)) return true;
+  return Boolean(programme.levels?.some((level) => level === "500" || level === "600"));
+}
+
+export function inferDegreeTypeFromCatalogueId(catalogueId: string): ProgrammeDegreeType {
+  const lower = catalogueId.toLowerCase();
+  if (lower.startsWith("bba-")) return "BBA";
+  if (lower.startsWith("ba-")) return "BA";
+  if (lower.startsWith("msc-")) return "MSC";
+  if (lower.startsWith("mba-")) return "MBA";
+  if (lower.startsWith("ma-")) return "MA";
+  return "BSC";
+}
+
+export function getDefaultLevelsForDegreeType(degreeType: ProgrammeDegreeType): AcademicLevel[] {
+  return isMastersDegreeType(degreeType) ? [...MASTERS_LEVELS] : [...UNDERGRADUATE_LEVELS];
+}
+
+export function getProgrammeDurationInfo(
+  programme: Partial<AcademicProgrammeRecord>,
+): ProgrammeDurationInfo {
+  const isMasters = isMastersProgramme(programme);
+  const rawLevels =
+    programme.levels && programme.levels.length > 0
+      ? programme.levels
+      : getDefaultLevelsForDegreeType(programme.degreeType ?? (isMasters ? "MSC" : "BSC"));
+  const levels = [...new Set(rawLevels)].sort((a, b) => Number(a) - Number(b));
+  const years = Math.max(
+    1,
+    Math.round(
+      Number(programme.durationYears) > 0
+        ? Number(programme.durationYears)
+        : levels.length || (isMasters ? 2 : 4),
+    ),
+  );
+  const semestersPerYear = Math.max(
+    1,
+    Math.min(3, Math.round(Number(programme.semestersPerYear) || 2)),
+  );
+  const totalSemesters = years * semestersPerYear;
+  const teachingWeeksPerSemester = Math.max(
+    1,
+    Math.min(26, Math.round(Number(programme.teachingWeeksPerSemester) || 12)),
+  );
+  const startingLevel = programme.startingLevel ?? levels[0] ?? (isMasters ? "500" : "100");
+  const finalLevel = levels[levels.length - 1] ?? startingLevel;
+  const progressionLabel = `${levels.map((lvl) => `L${lvl}`).join(" → ")} → Graduated`;
+  const levelRange =
+    levels.length > 1 ? `Levels ${levels[0]}–${levels[levels.length - 1]}` : `Level ${levels[0]}`;
+  const summaryLabel = `${years} ${years === 1 ? "Year" : "Years"} · ${totalSemesters} Semesters · ${levelRange}`;
+
+  return {
+    isMasters,
+    years,
+    semestersPerYear,
+    totalSemesters,
+    teachingWeeksPerSemester,
+    levels,
+    startingLevel,
+    finalLevel,
+    progressionLabel,
+    summaryLabel,
+  };
+}
+
 export const DEFAULT_ACADEMIC_PROGRAMME_RECORDS: AcademicProgrammeRecord[] =
-  ACADEMIC_PROGRAMMES.map((programme): AcademicProgrammeRecord => ({
-    ...programme,
-    degreeType: programme.catalogueId.startsWith("bba-")
-      ? "BBA"
-      : programme.catalogueId.startsWith("ba-")
-        ? "BA"
-        : "BSC",
-    levels: ["100", "200", "300", "400"],
-    studentCounts: historicalStudentCounts[programme.code],
-    structureMode: "Progressive",
-    startingLevel: "100",
-    levelCourseCodes: {},
-  }));
+  ACADEMIC_PROGRAMMES.map((programme): AcademicProgrammeRecord => {
+    const degreeType = inferDegreeTypeFromCatalogueId(programme.catalogueId);
+    const isMasters = isMastersDegreeType(degreeType);
+    const levels = getDefaultLevelsForDegreeType(degreeType);
+    return {
+      ...programme,
+      degreeType,
+      levels,
+      studentCounts: historicalStudentCounts[programme.code] ?? {},
+      durationYears: isMasters ? 2 : 4,
+      semestersPerYear: 2,
+      teachingWeeksPerSemester: 12,
+      structureMode: "Progressive",
+      startingLevel: isMasters ? "500" : "100",
+      levelCourseCodes: {},
+    };
+  });
+
+export function mergeDefaultMastersProgrammes(
+  existing: AcademicProgrammeRecord[],
+): AcademicProgrammeRecord[] {
+  const existingCodes = new Set(existing.map((item) => item.code));
+  const defaultsByCode = new Map(
+    DEFAULT_ACADEMIC_PROGRAMME_RECORDS.map((record) => [record.code, record]),
+  );
+
+  const normalized = existing.map((record) => {
+    const fallback = defaultsByCode.get(record.code);
+    const isMasters = isMastersProgramme(record);
+    return {
+      ...record,
+      durationYears:
+        record.durationYears ??
+        fallback?.durationYears ??
+        Math.max(1, record.levels?.length || (isMasters ? 2 : 4)),
+      semestersPerYear: record.semestersPerYear ?? fallback?.semestersPerYear ?? 2,
+      teachingWeeksPerSemester:
+        record.teachingWeeksPerSemester ?? fallback?.teachingWeeksPerSemester ?? 12,
+    };
+  });
+
+  const missingMasters = DEFAULT_ACADEMIC_PROGRAMME_RECORDS.filter(
+    (record) => isMastersProgramme(record) && !existingCodes.has(record.code),
+  );
+  return [...normalized, ...missingMasters];
+}
+
+export function getDefaultMastersCoursesFromCatalogue(): DefaultCatalogueCourseSeed[] {
+  const mastersProgrammes = DEFAULT_ACADEMIC_PROGRAMME_RECORDS.filter((programme) =>
+    isMastersProgramme(programme),
+  );
+  const programmeByCatalogueId = new Map(
+    mastersProgrammes.map((programme) => [programme.catalogueId, programme]),
+  );
+  const catalogueCourses = Array.isArray(academicCatalogue.courses)
+    ? academicCatalogue.courses
+    : [];
+
+  return catalogueCourses
+    .filter((entry) => programmeByCatalogueId.has(entry.programmeId))
+    .map((entry) => {
+      const programme = programmeByCatalogueId.get(entry.programmeId)!;
+      const level: AcademicLevel =
+        entry.level === "600" ? "600" : entry.level === "500" ? "500" : "500";
+      const semester: 1 | 2 = entry.semester === 2 ? 2 : 1;
+      const isElective = /elective/i.test(entry.category || "");
+      const title = isElective && !/\(Elective\)/i.test(entry.title)
+        ? `${entry.title} (Elective)`
+        : entry.title;
+      const hasPractical = Number(entry.practicalHours) > 0;
+      const lectureHours = hasPractical ? 2 : 3;
+      const labHours = hasPractical ? 1 : 0;
+
+      return {
+        code: entry.code,
+        title,
+        department: programme.department,
+        academicFaculty: "Faculty of Computational Science & Informatics",
+        faculty: "Unassigned",
+        credits: Number(entry.credits) || 3,
+        lectureHours,
+        labHours,
+        enrollment: programme.studentCounts[level] ?? 15,
+        sections: 1,
+        requiresSplit: false,
+        level,
+        levels: [level],
+        semester,
+        isCore: !isElective,
+        universal: false,
+        programmes: `${programme.degreeType}-${programme.code}`,
+        sessionSplit: String(lectureHours + labHours),
+      };
+    });
+}

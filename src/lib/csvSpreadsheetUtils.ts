@@ -89,6 +89,8 @@ export function inferCourseLevel(code: string): AcademicLevel {
   const match = code.match(/(\d{3,4})/);
   if (!match) return "100";
   const num = parseInt(match[1], 10);
+  if (num >= 600) return "600";
+  if (num >= 500) return "500";
   if (num >= 400) return "400";
   if (num >= 300) return "300";
   if (num >= 200) return "200";
@@ -239,7 +241,12 @@ export function parseCoursesFromSpreadsheetRows(
           .map((value) => value.trim())
           .filter(
             (value): value is import("../App").AcademicLevel =>
-              value === "100" || value === "200" || value === "300" || value === "400",
+              value === "100" ||
+              value === "200" ||
+              value === "300" ||
+              value === "400" ||
+              value === "500" ||
+              value === "600",
           ),
       ),
     ];

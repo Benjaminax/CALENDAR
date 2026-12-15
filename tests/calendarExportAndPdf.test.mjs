@@ -3,7 +3,11 @@ import test from "node:test";
 import {
   buildGoogleCalendarEventUrl,
   buildTimetableICSContent,
+  computeSemesterEndDate,
+  computeTeachingWeeksFromDates,
+  DEFAULT_TEACHING_WEEKS,
   exportGoogleCalendarSchedule,
+  resolveSemesterDateRange,
 } from "../src/lib/calendarExport.ts";
 import { generateTimetablePdfBlob } from "../src/lib/timetablePdf.ts";
 
@@ -62,6 +66,44 @@ test("buildGoogleCalendarEventUrl creates a valid Google Calendar template URL",
   assert.equal(url.searchParams.get("ctz"), "Africa/Accra");
   assert.equal(url.searchParams.get("location"), "Lab 1");
   assert.equal(url.searchParams.get("dates"), "20260119T091000/20260119T112000");
+});
+
+test("12-week default and admin start/end dates drive Google & Apple Calendar repeat range", () => {
+  assert.equal(DEFAULT_TEACHING_WEEKS, 12);
+  assert.equal(computeSemesterEndDate("2026-09-07", DEFAULT_TEACHING_WEEKS), "2026-11-29");
+  assert.equal(computeTeachingWeeksFromDates("2026-09-07", "2026-11-29"), 12);
+  assert.equal(computeTeachingWeeksFromDates("2026-09-07", "2026-12-20"), 15);
+  assert.equal(computeTeachingWeeksFromDates("2026-09-07", "2026-09-01"), null);
+
+  // Explicit admin end date overrides stale teachingWeeks count in both ICS and Google Calendar URLs
+  const range = resolveSemesterDateRange({
+    calendarName: "ACity CS",
+    semesterStartDate: "2026-09-07",
+    semesterEndDate: "2026-12-20",
+    teachingWeeks: 12,
+  });
+  assert.equal(range.startStr, "2026-09-07");
+  assert.equal(range.endStr, "2026-12-20");
+  assert.equal(range.weeks, 15);
+
+  const ics = buildTimetableICSContent([makeEvent()], {
+    calendarName: "ACity CS",
+    semesterStartDate: "2026-09-07",
+    semesterEndDate: "2026-12-20",
+    teachingWeeks: 12,
+  });
+  assert.match(ics, /RRULE:FREQ=WEEKLY;UNTIL=20261220T235959Z/);
+  assert.match(ics, /15 Weeks \(2026-09-07 to 2026-12-20\)/);
+
+  const gcalUrl = new URL(
+    buildGoogleCalendarEventUrl(makeEvent(), {
+      calendarName: "ACity CS",
+      semesterStartDate: "2026-09-07",
+      semesterEndDate: "2026-11-29",
+      teachingWeeks: 12,
+    }),
+  );
+  assert.equal(gcalUrl.searchParams.get("recur"), "RRULE:FREQ=WEEKLY;UNTIL=20261129T235959Z");
 });
 
 test("exportGoogleCalendarSchedule handles empty events and detects popup blockers", () => {

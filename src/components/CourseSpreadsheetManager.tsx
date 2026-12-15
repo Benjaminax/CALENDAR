@@ -55,17 +55,12 @@ const ACADEMIC_FACULTY_OPTIONS = [
   "Faculty of Computational Science & Informatics",
   "University-Wide / General Education",
 ];
-const ACADEMIC_LEVEL_OPTIONS: AcademicLevel[] = ["100", "200", "300", "400"];
+const ACADEMIC_LEVEL_OPTIONS: AcademicLevel[] = ["100", "200", "300", "400", "500", "600"];
 
 function getProgrammeSpreadsheetToken(code: string, academicProgrammes: AcademicProgrammeRecord[]) {
   const programme = academicProgrammes.find((item) => item.code === code);
   if (!programme) return "";
-  const prefix = programme.catalogueId.startsWith("bba-")
-    ? "BBA"
-    : programme.catalogueId.startsWith("ba-")
-      ? "BA"
-      : "BSC";
-  return `${prefix}-${code}`;
+  return `${programme.degreeType}-${code}`;
 }
 
 export function getProgrammeListValue(
@@ -1378,7 +1373,7 @@ export default function CourseSpreadsheetManager({
 
               <div className="spreadsheet-level-filter">
                 <span className="filter-label">Level:</span>
-                {["All", "100", "200", "300", "400"].map((lvl) => (
+                {["All", "100", "200", "300", "400", "500", "600"].map((lvl) => (
                   <button
                     key={lvl}
                     type="button"

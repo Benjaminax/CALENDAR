@@ -39,7 +39,7 @@ export function getCourseLevels(course: Pick<CourseIdentity, "level" | "levels">
     ...new Set(
       rawLevels
         .map((level) => level.trim())
-        .filter((level) => ["100", "200", "300", "400"].includes(level)),
+        .filter((level) => ["100", "200", "300", "400", "500", "600"].includes(level)),
     ),
   ];
 }
@@ -65,12 +65,16 @@ export function getCourseMajorCodes(
   const scienceMajors = ACADEMIC_PROGRAMMES.filter((programme) =>
     programme.catalogueId.startsWith("bsc-"),
   ).map((programme) => programme.code);
+  const mastersMajors = ACADEMIC_PROGRAMMES.filter((programme) =>
+    /^(?:msc|mba|ma)-/.test(programme.catalogueId),
+  ).map((programme) => programme.code);
 
   if (/ALL BBA PROGRAMMES/.test(raw)) return businessMajors;
   if (/ALL BSC PROGRAMMES/.test(raw)) return scienceMajors;
+  if (/ALL (?:MSC|MASTERS?) PROGRAMMES/.test(raw)) return mastersMajors;
 
   const majors = new Set<string>();
-  const programmePattern = /\b(?:BSC|BBA|BA)-([A-Z]+)(?:\s*\(L(\d{3})\))?/g;
+  const programmePattern = /\b(?:BSC|BBA|BA|MSC|MBA|MA)-([A-Z]+)(?:\s*\(L(\d{3})\))?/g;
   for (const match of raw.matchAll(programmePattern)) {
     if (match[2] && level && match[2] !== level) continue;
     majors.add(majorAliases[match[1]] ?? match[1]);
@@ -78,7 +82,7 @@ export function getCourseMajorCodes(
 
   const knownMajors = new Set<string>(ACADEMIC_PROGRAMMES.map((programme) => programme.code));
   for (const token of raw.split(/[,;|/]+/)) {
-    const code = token.trim().replace(/^(?:BSC|BBA|BA)-/, "");
+    const code = token.trim().replace(/^(?:BSC|BBA|BA|MSC|MBA|MA)-/, "");
     const normalizedCode = majorAliases[code] ?? code;
     if (knownMajors.has(normalizedCode)) majors.add(normalizedCode);
   }

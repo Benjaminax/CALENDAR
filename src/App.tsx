@@ -67,8 +67,12 @@ import {
 } from "./lib/timingTemplate";
 import { getNextClassOccurrence, GHANA_TIME_ZONE } from "./lib/nextClass";
 import {
+  computeSemesterEndDate,
+  computeTeachingWeeksFromDates,
+  DEFAULT_TEACHING_WEEKS,
   downloadTimetableICS,
   exportGoogleCalendarSchedule,
+  resolveSemesterDateRange,
   type CalendarExportOptions,
 } from "./lib/calendarExport";
 import { generateTimetablePdfBlob, type VectorTimetablePdfData } from "./lib/timetablePdf";
@@ -2429,6 +2433,7 @@ function triggerGoogleCalendarSync(
   options: CalendarExportOptions,
   emptyMessage: string,
 ) {
+  const range = resolveSemesterDateRange(options);
   const result = exportGoogleCalendarSchedule(filename, events, options);
   if (!result.ok) {
     showAppNotification(emptyMessage, "info");
@@ -2436,8 +2441,8 @@ function triggerGoogleCalendarSync(
   }
   showAppNotification(
     result.openedImportTab
-      ? `Downloaded ${filename} for ${options.teachingWeeks} weeks and opened Google Calendar Import.`
-      : `Downloaded ${filename} for ${options.teachingWeeks} weeks. Open calendar.google.com → Settings → Import to upload it.`,
+      ? `Downloaded ${filename} (${range.weeks} weeks: ${range.startStr} to ${range.endStr}) and opened Google Calendar Import.`
+      : `Downloaded ${filename} (${range.weeks} weeks: ${range.startStr} to ${range.endStr}). Open calendar.google.com → Settings → Import to upload it.`,
     result.openedImportTab ? "success" : "info",
   );
 }
@@ -4940,9 +4945,12 @@ function AdminPortal({
   };
 
   const handleResetSettings = () => {
+    const defaultStart = "2026-01-19";
     setAcademicYear("2025/26");
     setCurrentSemester("Semester 1");
-    setTeachingWeeks(14);
+    setTeachingWeeks(DEFAULT_TEACHING_WEEKS);
+    setSemesterStartDate(defaultStart);
+    setSemesterEndDate(computeSemesterEndDate(defaultStart, DEFAULT_TEACHING_WEEKS));
     setCohortOneEnabled(true);
     setCohortTwoEnabled(true);
     setSaturdayEnabled(false);
@@ -6514,18 +6522,20 @@ function AdminPortal({
                       max={26}
                       value={teachingWeeks}
                       onChange={(e) => {
-                        const wks = Math.max(1, Math.min(26, Number(e.target.value) || 14));
+                        const wks = Math.max(
+                          1,
+                          Math.min(26, Number(e.target.value) || DEFAULT_TEACHING_WEEKS),
+                        );
                         setTeachingWeeks(wks);
                         if (semesterStartDate) {
-                          const start = new Date(`${semesterStartDate}T00:00:00`);
-                          start.setDate(start.getDate() + wks * 7 - 1);
-                          setSemesterEndDate(start.toISOString().slice(0, 10));
+                          const computedEnd = computeSemesterEndDate(semesterStartDate, wks);
+                          if (computedEnd) setSemesterEndDate(computedEnd);
                         }
                       }}
                     />
                   </label>
                   <label>
-                    <span>Semester Start Date</span>
+                    <span>Week Starting (Start Date)</span>
                     <input
                       type="date"
                       value={semesterStartDate}
@@ -6533,22 +6543,49 @@ function AdminPortal({
                         const nextStart = e.target.value;
                         setSemesterStartDate(nextStart);
                         if (nextStart) {
-                          const start = new Date(`${nextStart}T00:00:00`);
-                          start.setDate(start.getDate() + (teachingWeeks || 14) * 7 - 1);
-                          setSemesterEndDate(start.toISOString().slice(0, 10));
+                          const computedEnd = computeSemesterEndDate(
+                            nextStart,
+                            teachingWeeks || DEFAULT_TEACHING_WEEKS,
+                          );
+                          if (computedEnd) setSemesterEndDate(computedEnd);
                         }
                       }}
                     />
                   </label>
                   <label>
-                    <span>Semester End Date</span>
+                    <span>Week Ending (End Date)</span>
                     <input
                       type="date"
                       value={semesterEndDate}
-                      onChange={(e) => setSemesterEndDate(e.target.value)}
+                      onChange={(e) => {
+                        const nextEnd = e.target.value;
+                        setSemesterEndDate(nextEnd);
+                        if (semesterStartDate && nextEnd) {
+                          const derivedWeeks = computeTeachingWeeksFromDates(
+                            semesterStartDate,
+                            nextEnd,
+                          );
+                          if (derivedWeeks !== null) {
+                            setTeachingWeeks(derivedWeeks);
+                          }
+                        }
+                      }}
                     />
                   </label>
                 </div>
+                <p style={{ margin: "10px 0 0", fontSize: "12px", color: "var(--muted)" }}>
+                  {(() => {
+                    const syncRange = resolveSemesterDateRange({
+                      calendarName: "Academic City",
+                      semesterStartDate,
+                      semesterEndDate,
+                      teachingWeeks,
+                    });
+                    return semesterEndDate && semesterStartDate && semesterEndDate < semesterStartDate
+                      ? "End date is earlier than start date — calendar exports will fall back to the configured teaching weeks."
+                      : `Google & Apple Calendar exports repeat weekly for ${syncRange.weeks} week${syncRange.weeks === 1 ? "" : "s"} (${syncRange.startStr} to ${syncRange.endStr}).`;
+                  })()}
+                </p>
               </section>
 
               <section className="settings-section">
@@ -7607,9 +7644,9 @@ function TeacherPortal({
   teacherEmail = "",
   academicYear = "2025/26",
   currentSemester = "Semester 2",
-  teachingWeeks = 14,
+  teachingWeeks = DEFAULT_TEACHING_WEEKS,
   semesterStartDate = "2026-01-19",
-  semesterEndDate = "2026-04-26",
+  semesterEndDate = "2026-04-12",
   onLogout,
 }: {
   events: TimetableEvent[];
@@ -8649,43 +8686,57 @@ function TeacherPortal({
                     </button>
                   ))}
                 </div>
-                <p>
-                  {teacherCalendarApp === "google"
-                    ? `Exports ${teachingWeeks} weeks (${semesterStartDate} to ${semesterEndDate}) and opens Google Calendar Import.`
-                    : `Downloads a ${teachingWeeks}-week .ics file (${semesterStartDate} to ${semesterEndDate}) for Apple Calendar.`}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const opts = {
-                      calendarName: `ACity Teaching · ${lecturerDisplayName}`,
-                      semesterStartDate,
-                      semesterEndDate,
-                      teachingWeeks,
-                    };
-                    if (teacherCalendarApp === "google") {
-                      triggerGoogleCalendarSync(
-                        "teacher-timetable.ics",
-                        teacherEvents,
-                        opts,
-                        "No classes scheduled yet to export.",
-                      );
-                      return;
-                    }
-                    const ok = downloadTimetableICS("teacher-timetable.ics", teacherEvents, opts);
-                    showAppNotification(
-                      !ok
-                        ? "No classes scheduled yet to export."
-                        : `Downloaded teacher-timetable.ics for Apple Calendar (${teachingWeeks} weeks).`,
-                      ok ? "success" : "info",
-                    );
-                  }}
-                >
-                  {teacherCalendarApp === "google"
-                    ? "Sync with Google Calendar"
-                    : "Download for Apple Calendar (.ics)"}{" "}
-                  <Icon name={teacherCalendarApp === "google" ? "arrow-right-01" : "download-04"} />
-                </button>
+                {(() => {
+                  const syncRange = resolveSemesterDateRange({
+                    calendarName: `ACity Teaching · ${lecturerDisplayName}`,
+                    semesterStartDate,
+                    semesterEndDate,
+                    teachingWeeks,
+                  });
+                  return (
+                    <>
+                      <p>
+                        {teacherCalendarApp === "google"
+                          ? `Exports ${syncRange.weeks} weeks (${syncRange.startStr} to ${syncRange.endStr}) and opens Google Calendar Import.`
+                          : `Downloads a ${syncRange.weeks}-week .ics file (${syncRange.startStr} to ${syncRange.endStr}) for Apple Calendar.`}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const opts = {
+                            calendarName: `ACity Teaching · ${lecturerDisplayName}`,
+                            semesterStartDate,
+                            semesterEndDate,
+                            teachingWeeks,
+                          };
+                          if (teacherCalendarApp === "google") {
+                            triggerGoogleCalendarSync(
+                              "teacher-timetable.ics",
+                              teacherEvents,
+                              opts,
+                              "No classes scheduled yet to export.",
+                            );
+                            return;
+                          }
+                          const ok = downloadTimetableICS("teacher-timetable.ics", teacherEvents, opts);
+                          showAppNotification(
+                            !ok
+                              ? "No classes scheduled yet to export."
+                              : `Downloaded teacher-timetable.ics for Apple Calendar (${syncRange.weeks} weeks: ${syncRange.startStr} to ${syncRange.endStr}).`,
+                            ok ? "success" : "info",
+                          );
+                        }}
+                      >
+                        {teacherCalendarApp === "google"
+                          ? "Sync with Google Calendar"
+                          : "Download for Apple Calendar (.ics)"}{" "}
+                        <Icon
+                          name={teacherCalendarApp === "google" ? "arrow-right-01" : "download-04"}
+                        />
+                      </button>
+                    </>
+                  );
+                })()}
               </article>
             </div>
           </>
@@ -8747,9 +8798,9 @@ function StudentPortal({
   demoAccount,
   currentSemester,
   academicYear = "2025/26",
-  teachingWeeks = 14,
+  teachingWeeks = DEFAULT_TEACHING_WEEKS,
   semesterStartDate = "2026-01-19",
-  semesterEndDate = "2026-04-26",
+  semesterEndDate = "2026-04-12",
   upcomingEvents = initialUpcomingEvents,
   onLogout,
 }: {
@@ -9705,44 +9756,58 @@ function StudentPortal({
                     </button>
                   ))}
                 </div>
-                <p>
-                  {studentCalendarApp === "google"
-                    ? `Exports ${teachingWeeks} weeks (${semesterStartDate} to ${semesterEndDate}) and opens Google Calendar Import.`
-                    : `Downloads a ${teachingWeeks}-week .ics file (${semesterStartDate} to ${semesterEndDate}) for Apple Calendar.`}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const filename = `${studentMajor}-L${studentLevel}-timetable.ics`;
-                    const opts = {
-                      calendarName: `ACity ${studentMajor} L${studentLevel} Timetable`,
-                      semesterStartDate,
-                      semesterEndDate,
-                      teachingWeeks,
-                    };
-                    if (studentCalendarApp === "google") {
-                      triggerGoogleCalendarSync(
-                        filename,
-                        studentEvents,
-                        opts,
-                        "No classes scheduled yet for this major and level.",
-                      );
-                      return;
-                    }
-                    const ok = downloadTimetableICS(filename, studentEvents, opts);
-                    showAppNotification(
-                      !ok
-                        ? "No classes scheduled yet for this major and level."
-                        : `Downloaded ${filename} for Apple Calendar (${teachingWeeks} weeks).`,
-                      ok ? "success" : "info",
-                    );
-                  }}
-                >
-                  {studentCalendarApp === "google"
-                    ? "Sync with Google Calendar"
-                    : "Download for Apple Calendar (.ics)"}{" "}
-                  <Icon name={studentCalendarApp === "google" ? "arrow-right-01" : "download-04"} />
-                </button>
+                {(() => {
+                  const syncRange = resolveSemesterDateRange({
+                    calendarName: `ACity ${studentMajor} L${studentLevel} Timetable`,
+                    semesterStartDate,
+                    semesterEndDate,
+                    teachingWeeks,
+                  });
+                  return (
+                    <>
+                      <p>
+                        {studentCalendarApp === "google"
+                          ? `Exports ${syncRange.weeks} weeks (${syncRange.startStr} to ${syncRange.endStr}) and opens Google Calendar Import.`
+                          : `Downloads a ${syncRange.weeks}-week .ics file (${syncRange.startStr} to ${syncRange.endStr}) for Apple Calendar.`}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const filename = `${studentMajor}-L${studentLevel}-timetable.ics`;
+                          const opts = {
+                            calendarName: `ACity ${studentMajor} L${studentLevel} Timetable`,
+                            semesterStartDate,
+                            semesterEndDate,
+                            teachingWeeks,
+                          };
+                          if (studentCalendarApp === "google") {
+                            triggerGoogleCalendarSync(
+                              filename,
+                              studentEvents,
+                              opts,
+                              "No classes scheduled yet for this major and level.",
+                            );
+                            return;
+                          }
+                          const ok = downloadTimetableICS(filename, studentEvents, opts);
+                          showAppNotification(
+                            !ok
+                              ? "No classes scheduled yet for this major and level."
+                              : `Downloaded ${filename} for Apple Calendar (${syncRange.weeks} weeks: ${syncRange.startStr} to ${syncRange.endStr}).`,
+                            ok ? "success" : "info",
+                          );
+                        }}
+                      >
+                        {studentCalendarApp === "google"
+                          ? "Sync with Google Calendar"
+                          : "Download for Apple Calendar (.ics)"}{" "}
+                        <Icon
+                          name={studentCalendarApp === "google" ? "arrow-right-01" : "download-04"}
+                        />
+                      </button>
+                    </>
+                  );
+                })()}
               </article>
             </div>
           </>
@@ -10294,14 +10359,17 @@ export default function App() {
     [],
   );
   const [academicYear, setAcademicYear] = usePersistentState<string>("ac_academic_year", "2025/26");
-  const [teachingWeeks, setTeachingWeeks] = usePersistentState<number>("ac_teaching_weeks", 14);
+  const [teachingWeeks, setTeachingWeeks] = usePersistentState<number>(
+    "ac_teaching_weeks",
+    DEFAULT_TEACHING_WEEKS,
+  );
   const [semesterStartDate, setSemesterStartDate] = usePersistentState<string>(
     "ac_semester_start_date",
     "2026-01-19",
   );
   const [semesterEndDate, setSemesterEndDate] = usePersistentState<string>(
     "ac_semester_end_date",
-    "2026-04-26",
+    "2026-04-12",
   );
   const [uploadedSpreadsheets, setUploadedSpreadsheets] =
     usePersistentState<UploadedSpreadsheetsState>("ac_uploaded_spreadsheets_v1", {});

@@ -217,6 +217,9 @@ export function sanitizePublicStudentWorkspace(data: {
         "department",
         "degreeType",
         "levels",
+        "durationYears",
+        "semestersPerYear",
+        "teachingWeeksPerSemester",
       ]);
     }
     if (Array.isArray(data.settings.electiveTracks)) {
