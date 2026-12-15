@@ -1,4 +1,4 @@
-import React, { useCallback, useState, useMemo, useRef, useEffect, FormEvent } from "react";
+import React, { useCallback, useState, useMemo, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { toCanvas } from "html-to-image";
 import readXlsxFile from "read-excel-file/browser";
@@ -66,7 +66,12 @@ import {
   type TimingTemplateConfig,
 } from "./lib/timingTemplate";
 import { getNextClassOccurrence, GHANA_TIME_ZONE } from "./lib/nextClass";
-import { downloadTimetableICS, openInGoogleCalendar } from "./lib/calendarExport";
+import {
+  downloadTimetableICS,
+  exportGoogleCalendarSchedule,
+  type CalendarExportOptions,
+} from "./lib/calendarExport";
+import { generateTimetablePdfBlob, type VectorTimetablePdfData } from "./lib/timetablePdf";
 import {
   eventsConflictForStudent,
   findTimetableScheduleConflict,
@@ -85,6 +90,15 @@ import {
   getClassRequiredCapacity,
   getLiveRoomStatuses,
 } from "./lib/roomAvailability";
+import {
+  createGoogleTokenClientConfig,
+  ensureGoogleGsiScript,
+  getGoogleAuthPopupErrorMessage,
+  getGoogleOAuth2,
+  requestGoogleAccountSelection,
+  type GoogleOAuth2Namespace,
+} from "./lib/googleAuth";
+import { sortFacultyForAdminReview } from "./lib/adminOverview";
 
 const AcademicCatalogueBrowser = React.lazy(() =>
   import("./components/AcademicCatalogueBrowser").then(({ AcademicCatalogueBrowser }) => ({
@@ -1579,7 +1593,7 @@ function getConflictFreeTrackCoreEvents(
           const overlaps =
             event.day === day &&
             Math.max(event.start, start) <
-              Math.min(event.start + (event.span || 1), start + fallbackEvent.span);
+            Math.min(event.start + (event.span || 1), start + fallbackEvent.span);
           const studentConflict = getStudentScheduleConflict(candidate, event, electiveTracks);
           const lecturerConflict = eventsShareLecturer(event, fallbackEvent) && overlaps;
           const roomConflict = !event.onlineMeeting && event.room === room.code && overlaps;
@@ -2251,10 +2265,13 @@ async function downloadOrShareFile(blob: Blob, filename: string, mimeType: strin
     window.open(blobUrl, "_blank");
   }
 
-  setTimeout(() => {
-    link.remove();
-    URL.revokeObjectURL(blobUrl);
-  }, 5000);
+  setTimeout(
+    () => {
+      link.remove();
+      URL.revokeObjectURL(blobUrl);
+    },
+    isIos ? 60_000 : 15_000,
+  );
 }
 
 async function createTimetableCanvas(element: HTMLElement): Promise<HTMLCanvasElement> {
@@ -2368,6 +2385,7 @@ async function createTimetableCanvas(element: HTMLElement): Promise<HTMLCanvasEl
     return await toCanvas(clone, {
       backgroundColor: "#ffffff",
       cacheBust: false,
+      skipFonts: true,
       pixelRatio: 1.5,
       width,
       height,
@@ -2392,24 +2410,36 @@ async function downloadTimetablePng(element: HTMLElement, filename: string) {
   await downloadOrShareFile(blob, filename, "image/png");
 }
 
-async function downloadTimetablePdf(element: HTMLElement, filename: string) {
-  const [{ jsPDF }, canvas] = await Promise.all([
-    import("jspdf"),
-    createTimetableCanvas(element),
-  ]);
-  const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4", compress: true });
-  const pageWidth = pdf.internal.pageSize.getWidth();
-  const pageHeight = pdf.internal.pageSize.getHeight();
-  const margin = 8;
-  const availWidth = pageWidth - margin * 2;
-  const availHeight = pageHeight - margin * 2;
-  const scale = Math.min(availWidth / canvas.width, availHeight / canvas.height);
-  const width = canvas.width * scale;
-  const height = canvas.height * scale;
-
-  pdf.addImage(canvas, "PNG", (pageWidth - width) / 2, (pageHeight - height) / 2, width, height);
-  const pdfBlob = pdf.output("blob");
+async function downloadTimetablePdf(
+  element: HTMLElement | null,
+  filename: string,
+  fallbackData: VectorTimetablePdfData,
+) {
+  const pdfBlob = await generateTimetablePdfBlob({
+    element,
+    renderCanvas: createTimetableCanvas,
+    fallbackData,
+  });
   await downloadOrShareFile(pdfBlob, filename, "application/pdf");
+}
+
+function triggerGoogleCalendarSync(
+  filename: string,
+  events: TimetableEvent[],
+  options: CalendarExportOptions,
+  emptyMessage: string,
+) {
+  const result = exportGoogleCalendarSchedule(filename, events, options);
+  if (!result.ok) {
+    showAppNotification(emptyMessage, "info");
+    return;
+  }
+  showAppNotification(
+    result.openedImportTab
+      ? `Downloaded ${filename} for ${options.teachingWeeks} weeks and opened Google Calendar Import.`
+      : `Downloaded ${filename} for ${options.teachingWeeks} weeks. Open calendar.google.com → Settings → Import to upload it.`,
+    result.openedImportTab ? "success" : "info",
+  );
 }
 
 function TimetablePngButton({
@@ -2457,12 +2487,14 @@ function TimetablePngButton({
 function TimetablePdfButton({
   targetRef,
   filename,
+  pdfData,
   label = "Print / PDF",
   iconName = "file-export",
   className = "timetable-print-btn",
 }: {
   targetRef: React.RefObject<HTMLElement | null>;
   filename: string;
+  pdfData?: VectorTimetablePdfData;
   label?: string;
   iconName?: string;
   className?: string;
@@ -2471,15 +2503,28 @@ function TimetablePdfButton({
 
   const handleExport = async () => {
     const target = targetRef.current;
-    if (!target) {
+    if (!target && !pdfData) {
       console.error("Could not download timetable PDF: timetable element is unavailable.");
       showAppNotification("The timetable PDF could not be created. Please try again.", "error");
       return;
     }
 
+    const toolbarTitle =
+      target?.querySelector<HTMLElement>(".timetable-toolbar strong")?.textContent?.trim() ||
+      "Academic City University · Timetable";
+    const toolbarSubtitle =
+      target?.querySelector<HTMLElement>(".timetable-toolbar span")?.textContent?.trim() || "";
+    const resolvedPdfData: VectorTimetablePdfData = pdfData ?? {
+      title: toolbarTitle,
+      subtitle: toolbarSubtitle,
+      events: [],
+      timeSlots: getActiveTimeSlots(),
+      includeSaturday: Boolean(target?.querySelector(".has-saturday")),
+    };
+
     setIsExporting(true);
     try {
-      await downloadTimetablePdf(target, filename);
+      await downloadTimetablePdf(target, filename, resolvedPdfData);
       showAppNotification("PDF timetable exported successfully!", "info");
     } catch (error) {
       console.error("Failed to download timetable as PDF.", error);
@@ -2559,9 +2604,9 @@ function NextClassRadar({
   const endTime = finalSlot >= 0 ? (timingGrid.slots[finalSlot]?.split(" - ")[1] ?? "") : "";
   const classWeekday = nextClass
     ? new Intl.DateTimeFormat(undefined, {
-        timeZone: GHANA_TIME_ZONE,
-        weekday: "long",
-      }).format(nextClass.startsAt)
+      timeZone: GHANA_TIME_ZONE,
+      weekday: "long",
+    }).format(nextClass.startsAt)
     : undefined;
   const classTime = startTime && endTime ? `${startTime} – ${endTime}` : startTime;
   const venue = event
@@ -2764,11 +2809,11 @@ function Header({
   const activeTerm = term || "Semester 1 · 2025/26";
   const initials = userName
     ? userName
-        .split(/\s+/)
-        .map((part) => part[0])
-        .join("")
-        .slice(0, 2)
-        .toUpperCase()
+      .split(/\s+/)
+      .map((part) => part[0])
+      .join("")
+      .slice(0, 2)
+      .toUpperCase()
     : meta.initials;
 
   useEffect(() => {
@@ -2988,6 +3033,13 @@ function Login({
   const [googleLoading, setGoogleLoading] = useState(false);
   const portalLabel = requiredRole === "Teacher" ? "Lecturer" : "Administrator";
 
+  // Preload GIS before the button is clicked so requestAccessToken runs synchronously in all browsers.
+  useEffect(() => {
+    ensureGoogleGsiScript().catch(() => {
+      // Retry when the user clicks Sign in with Google.
+    });
+  }, []);
+
   const handleGoogleSignIn = () => {
     setError("");
     const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined;
@@ -2997,106 +3049,88 @@ function Login({
     }
 
     setGoogleLoading(true);
-    const launchTokenClient = () => {
-      const g = (
-        window as unknown as {
-          google?: {
-            accounts?: {
-              oauth2?: {
-                initTokenClient: (cfg: {
-                  client_id: string;
-                  scope: string;
-                  hd?: string;
-                  callback: (resp: { access_token?: string; error?: string }) => void;
-                }) => { requestAccessToken: () => void };
+    const launchTokenClient = (oauth2: GoogleOAuth2Namespace) => {
+      const client = oauth2.initTokenClient(
+        createGoogleTokenClientConfig({
+          clientId: googleClientId,
+          onTokenResponse: async (resp) => {
+            if (resp.error || !resp.access_token) {
+              setGoogleLoading(false);
+              setError("Google Sign-In was cancelled or failed.");
+              return;
+            }
+            try {
+              const response = await fetch("/api/auth", {
+                method: "POST",
+                headers: {
+                  Authorization: `Bearer ${resp.access_token}`,
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify({ portalRole: requiredRole }),
+                cache: "no-store",
+              });
+              const result = (await response.json().catch(() => ({}))) as {
+                email?: unknown;
+                role?: unknown;
+                error?: unknown;
               };
-            };
-          };
-        }
-      ).google;
-
-      if (!g?.accounts?.oauth2) {
-        setGoogleLoading(false);
-        setError("Google Sign-In could not be loaded. Please try again.");
-        return;
-      }
-
-      const client = g.accounts.oauth2.initTokenClient({
-        client_id: googleClientId,
-        scope: "openid email profile",
-        hd: "acity.edu.gh",
-        callback: async (resp) => {
-          if (resp.error || !resp.access_token) {
-            setGoogleLoading(false);
-            setError("Google Sign-In was cancelled or failed.");
-            return;
-          }
-          try {
-            const response = await fetch("/api/auth", {
-              method: "POST",
-              headers: {
-                Authorization: `Bearer ${resp.access_token}`,
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify({ portalRole: requiredRole }),
-              cache: "no-store",
-            });
-            const result = (await response.json().catch(() => ({}))) as {
-              email?: unknown;
-              role?: unknown;
-              error?: unknown;
-            };
-            if (!response.ok) {
-              setError(
-                typeof result.error === "string"
-                  ? result.error
-                  : "Google sign-in could not be verified.",
-              );
-              return;
+              if (!response.ok) {
+                setError(
+                  typeof result.error === "string"
+                    ? result.error
+                    : "Google sign-in could not be verified.",
+                );
+                return;
+              }
+              if (
+                typeof result.email !== "string" ||
+                (result.role !== "Student" && result.role !== "Teacher" && result.role !== "Admin")
+              ) {
+                setError("The server returned an invalid sign-in response.");
+                return;
+              }
+              onSuccess(result.role, result.email, resp.access_token);
+            } catch {
+              setError("Google sign-in could not be completed. Check your connection and try again.");
+            } finally {
+              setGoogleLoading(false);
             }
-            if (
-              typeof result.email !== "string" ||
-              (result.role !== "Student" && result.role !== "Teacher" && result.role !== "Admin")
-            ) {
-              setError("The server returned an invalid sign-in response.");
-              return;
-            }
-            onSuccess(result.role, result.email, resp.access_token);
-          } catch {
-            setError("Google sign-in could not be completed. Check your connection and try again.");
-          } finally {
+          },
+          onClientError: (clientError) => {
             setGoogleLoading(false);
-          }
-        },
-      });
-      client.requestAccessToken();
+            setError(getGoogleAuthPopupErrorMessage(clientError));
+          },
+        }),
+      );
+      requestGoogleAccountSelection(client);
     };
 
-    if ((window as unknown as { google?: unknown }).google) {
-      launchTokenClient();
+    const readyOAuth2 = getGoogleOAuth2();
+    if (readyOAuth2) {
+      launchTokenClient(readyOAuth2);
       return;
     }
 
-    const script = document.createElement("script");
-    script.src = "https://accounts.google.com/gsi/client";
-    script.async = true;
-    script.defer = true;
-    script.onload = launchTokenClient;
-    script.onerror = () => {
-      setGoogleLoading(false);
-      setError("Google Sign-In could not be loaded. Please try again.");
-    };
-    document.head.appendChild(script);
-  };
-
-  const handleSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    handleGoogleSignIn();
+    ensureGoogleGsiScript()
+      .then(() => {
+        const loadedOAuth2 = getGoogleOAuth2();
+        if (!loadedOAuth2) {
+          setGoogleLoading(false);
+          setError("Google Sign-In could not be loaded. Please try again.");
+          return;
+        }
+        launchTokenClient(loadedOAuth2);
+      })
+      .catch(() => {
+        setGoogleLoading(false);
+        setError("Google Sign-In could not be loaded. Please try again.");
+      });
   };
 
   const googleSignInButton = (
     <button
-      type="submit"
+      type="button"
+      onClick={handleGoogleSignIn}
       disabled={googleLoading || authLoading}
       style={{
         width: "100%",
@@ -3214,9 +3248,9 @@ function Login({
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="login-form">
+          <div className="login-form">
             {googleSignInButton}
-          </form>
+          </div>
         </div>
       </div>
     </div>
@@ -3231,28 +3265,28 @@ function PortalChooser({ onSelect }: { onSelect: (route: PortalRoute) => void })
     icon: string;
     access: string;
   }[] = [
-    {
-      route: "student",
-      title: "Student timetable",
-      description: "Browse class schedules by programme and level.",
-      icon: "calendar-03",
-      access: "No sign-in required",
-    },
-    {
-      route: "lecturer",
-      title: "Lecturer portal",
-      description: "View teaching schedules and manage your availability.",
-      icon: "book-open-01",
-      access: "University Google sign-in",
-    },
-    {
-      route: "admin",
-      title: "Admin portal",
-      description: "Manage timetables, courses, rooms, and academic settings.",
-      icon: "dashboard-square-01",
-      access: "Authorized admins only",
-    },
-  ];
+      {
+        route: "student",
+        title: "Student timetable",
+        description: "Browse class schedules by programme and level.",
+        icon: "calendar-03",
+        access: "No sign-in required",
+      },
+      {
+        route: "lecturer",
+        title: "Lecturer portal",
+        description: "View teaching schedules and manage your availability.",
+        icon: "book-open-01",
+        access: "University Google sign-in",
+      },
+      {
+        route: "admin",
+        title: "Admin portal",
+        description: "Manage timetables, courses, rooms, and academic settings.",
+        icon: "dashboard-square-01",
+        access: "Authorized admins only",
+      },
+    ];
 
   return (
     <main className="portal-selector-page">
@@ -3435,7 +3469,7 @@ function AdminPortal({
       : initialElectiveTracks;
   const safeCurrentSemester: "Semester 1" | "Semester 2" =
     typeof currentSemester === "string" &&
-    (currentSemester === "Semester 1" || currentSemester === "Semester 2")
+      (currentSemester === "Semester 1" || currentSemester === "Semester 2")
       ? currentSemester
       : (currentSemester as unknown as { data?: string })?.data === "Semester 2"
         ? "Semester 2"
@@ -3546,7 +3580,6 @@ function AdminPortal({
     (value) => typeof value === "string",
   );
   const timetableRef = useRef<HTMLElement | null>(null);
-  const [studentCalendarApp, setStudentCalendarApp] = useState<"google" | "apple">("google");
   const classroomOptions = useMemo(
     () => [...rooms.map((room) => room.code), ONLINE_MEETING_ROOM],
     [rooms],
@@ -3584,8 +3617,6 @@ function AdminPortal({
   const [rescheduleOnlineMeeting, setRescheduleOnlineMeeting] = useState(false);
   const [rescheduleError, setRescheduleError] = useState<string | null>(null);
 
-  // Group split calculator modal state
-  const [splitCourse, setSplitCourse] = useState<CourseData | null>(null);
   const [courseForm, setCourseForm] = useState({
     code: "",
     title: "",
@@ -3766,16 +3797,9 @@ function AdminPortal({
     }
   };
 
-  // Rollover modal state
-  const [rolloverModalOpen, setRolloverModalOpen] = useState(false);
-  const [rolloverSuccess, setRolloverSuccess] = useState(false);
-
   // Academic Calendar & System Rules state (teachingWeeks, semesterStartDate, semesterEndDate come from props)
   const [cohortOneEnabled, setCohortOneEnabled] = useState(true);
   const [cohortTwoEnabled, setCohortTwoEnabled] = useState(true);
-  const [minSessionDurationEnforced, setMinSessionDurationEnforced] = useState(true);
-  const [groupSplitEnforced, setGroupSplitEnforced] = useState(true);
-  const [prohibitGroupC, setProhibitGroupC] = useState(true);
   const enabledLevel100Cohorts = useMemo(
     () =>
       level100CohortOptions.filter((cohort) =>
@@ -3794,19 +3818,8 @@ function AdminPortal({
     }
   }, [enabledLevel100Cohorts, selectedCohort, selectedLevel]);
 
-  // Settings Save & Verification states
-  const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
-  const [timingVerified, setTimingVerified] = useState(false);
-  const [rolloverSteps, setRolloverSteps] = useState<Record<number, boolean>>({
-    1: true,
-    2: true,
-    3: true,
-    4: true,
-  });
-  const [rolloverNotice, setRolloverNotice] = useState<string | null>(null);
-
   useEffect(() => {
-    if (!rescheduleModalOpen && !rolloverModalOpen) return;
+    if (!rescheduleModalOpen) return;
 
     const body = document.body;
     const root = document.documentElement;
@@ -3826,7 +3839,7 @@ function AdminPortal({
       root.style.overflow = previousRootOverflow;
       body.style.paddingRight = previousBodyPaddingRight;
     };
-  }, [rescheduleModalOpen, rolloverModalOpen]);
+  }, [rescheduleModalOpen]);
 
   const activeSemesterNum: 1 | 2 = currentSemester === "Semester 1" ? 1 : 2;
   const [roomStatusNow, setRoomStatusNow] = useState(() => new Date());
@@ -3869,9 +3882,9 @@ function AdminPortal({
 
   // Faculty confirmation tracker calculation
   const confirmedFacultyCount = faculty.filter((f) => f.confirmed).length;
+  const approvedFacultyCount = faculty.filter((f) => f.adminApproved).length;
   const totalFacultyCount = faculty.length;
-  const facultyConfirmationPct =
-    totalFacultyCount > 0 ? Math.round((confirmedFacultyCount / totalFacultyCount) * 100) : 0;
+  const prioritizedFaculty = useMemo(() => sortFacultyForAdminReview(faculty), [faculty]);
   const [openLecturersOnCourses, setOpenLecturersOnCourses] = useState(false);
 
   const handleClearAllAdminData = () => {
@@ -3921,7 +3934,7 @@ function AdminPortal({
     prevIndexRef.current = nextIndex >= 0 ? nextIndex : prevIndexRef.current;
     try {
       sessionStorage.setItem("ac_active_tab_Admin", label);
-    } catch {}
+    } catch { }
     setActiveTab(label);
     window.scrollTo({ top: 0, left: 0, behavior: "smooth" });
     document.documentElement.scrollTo({ top: 0, left: 0, behavior: "smooth" });
@@ -3931,7 +3944,7 @@ function AdminPortal({
   useEffect(() => {
     try {
       sessionStorage.setItem("ac_active_tab_Admin", activeTab);
-    } catch {}
+    } catch { }
     const idx = adminNav.findIndex(([l]) => l === activeTab);
     if (idx >= 0) {
       prevIndexRef.current = idx;
@@ -4057,8 +4070,8 @@ function AdminPortal({
         selectedMajor === "BA"
           ? selectedBusinessProgramme === "all"
             ? academicProgrammes
-                .filter((programme) => programme.degreeType === "BBA")
-                .map((programme) => programme.code)
+              .filter((programme) => programme.degreeType === "BBA")
+              .map((programme) => programme.code)
             : [selectedBusinessProgramme]
           : [selectedMajor];
       return activeSemesterEvents.filter((ev) => {
@@ -4112,15 +4125,15 @@ function AdminPortal({
     () =>
       selectedLevel === "400"
         ? safeElectiveTracks.filter(
-            (track) =>
-              track.major === selectedMajor &&
-              track[selectedAdminSemesterKey].some((code) =>
-                adminElectiveCourses.some(
-                  (course) =>
-                    normalizeCourseIdentifier(course.code) === normalizeCourseIdentifier(code),
-                ),
+          (track) =>
+            track.major === selectedMajor &&
+            track[selectedAdminSemesterKey].some((code) =>
+              adminElectiveCourses.some(
+                (course) =>
+                  normalizeCourseIdentifier(course.code) === normalizeCourseIdentifier(code),
               ),
-          )
+            ),
+        )
         : [],
     [
       adminElectiveCourses,
@@ -4160,12 +4173,12 @@ function AdminPortal({
     () =>
       selectedAdminElectiveTrack
         ? getTrackElectiveEvents(
-            selectedAdminElectiveTrack,
-            adminElectiveCourses,
-            [selectedAdminElectiveTrack],
-            events,
-            rooms,
-          ).events.filter((event) => event.semester === selectedAdminSemester)
+          selectedAdminElectiveTrack,
+          adminElectiveCourses,
+          [selectedAdminElectiveTrack],
+          events,
+          rooms,
+        ).events.filter((event) => event.semester === selectedAdminSemester)
         : [],
     [adminElectiveCourses, events, rooms, selectedAdminElectiveTrack, selectedAdminSemester],
   );
@@ -4223,34 +4236,13 @@ function AdminPortal({
     selectedMajor === "BA" && selectedBusinessProgramme !== "all"
       ? `${selectedBusinessProgramme} Level ${selectedLevel} Timetable`
       : selectedLevel === "100"
-        ? `${selectedMajor} Level 100 Timetable · ${
-            enabledLevel100Cohorts.length > 0 ? selectedCohort : "No Cohorts Enabled"
-          }`
+        ? `${selectedMajor} Level 100 Timetable · ${enabledLevel100Cohorts.length > 0 ? selectedCohort : "No Cohorts Enabled"
+        }`
         : `${selectedMajor} Level ${selectedLevel} Timetable`;
   const selectedElectiveLabel = selectedAdminElectiveTrack
     ? `Elective Track: ${selectedAdminElectiveTrack.name}`
     : "Core Courses Only";
   const programmeTimetableTitle = `${programmeBaseTimetableTitle} · ${selectedElectiveLabel}`;
-
-  // Execute course group auto-split
-  const handleExecuteSplit = (c: CourseData) => {
-    setCourses((prev) =>
-      prev.map((item) =>
-        item.code === c.code
-          ? {
-              ...item,
-              requiresSplit: true,
-              groupAllocation: `Group A (${c.department.substring(0, 2)} - ${Math.ceil(c.enrollment * 0.55)}) & Group B (Inter-major - ${Math.floor(c.enrollment * 0.45)})`,
-            }
-          : item,
-      ),
-    );
-    showAppNotification(
-      `Course ${c.code} split successfully into Group A and Group B according to whole-major distribution rules. Group C strictly avoided.`,
-      "success",
-    );
-    setSplitCourse(null);
-  };
 
   const handleAddCourse = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -4349,10 +4341,10 @@ function AdminPortal({
         sections: 1,
         ...(isElective
           ? {
-              electiveTrack: trackName,
-              electiveMajor,
-              electiveSemester: semester,
-            }
+            electiveTrack: trackName,
+            electiveMajor,
+            electiveSemester: semester,
+          }
           : {}),
         enrollment: 0,
         faculty: courseFaculty,
@@ -4525,8 +4517,8 @@ function AdminPortal({
     );
     const currentSemester: 1 | 2 | undefined = previousAssignedTrack
       ? previousAssignedTrack.semester1.some(
-          (code) => normalizeCourseIdentifier(code) === courseCode,
-        )
+        (code) => normalizeCourseIdentifier(code) === courseCode,
+      )
         ? 1
         : 2
       : undefined;
@@ -4583,20 +4575,20 @@ function AdminPortal({
       setElectiveTracks((previousTracks) =>
         previousTracks.map((track) =>
           track.name === previousAssignedTrack?.name ||
-          track.name === assignedTrack.name
+            track.name === assignedTrack.name
             ? {
-                ...track,
-                semester1: track.semester1.filter(
-                  (code) => normalizeCourseIdentifier(code) !== courseCode,
-                ),
-                semester2: track.semester2.filter(
-                  (code) => normalizeCourseIdentifier(code) !== courseCode,
-                ),
-                [nextSemester === 1 ? "semester1" : "semester2"]:
-                  track.name === assignedTrack.name
-                    ? [...targetCodes, originalCourse.code]
-                    : track[nextSemester === 1 ? "semester1" : "semester2"],
-              }
+              ...track,
+              semester1: track.semester1.filter(
+                (code) => normalizeCourseIdentifier(code) !== courseCode,
+              ),
+              semester2: track.semester2.filter(
+                (code) => normalizeCourseIdentifier(code) !== courseCode,
+              ),
+              [nextSemester === 1 ? "semester1" : "semester2"]:
+                track.name === assignedTrack.name
+                  ? [...targetCodes, originalCourse.code]
+                  : track[nextSemester === 1 ? "semester1" : "semester2"],
+            }
             : track,
         ),
       );
@@ -4605,14 +4597,14 @@ function AdminPortal({
         previousTracks.map((track) =>
           track.name === previousAssignedTrack.name
             ? {
-                ...track,
-                semester1: track.semester1.filter(
-                  (code) => normalizeCourseIdentifier(code) !== courseCode,
-                ),
-                semester2: track.semester2.filter(
-                  (code) => normalizeCourseIdentifier(code) !== courseCode,
-                ),
-              }
+              ...track,
+              semester1: track.semester1.filter(
+                (code) => normalizeCourseIdentifier(code) !== courseCode,
+              ),
+              semester2: track.semester2.filter(
+                (code) => normalizeCourseIdentifier(code) !== courseCode,
+              ),
+            }
             : track,
         ),
       );
@@ -4621,29 +4613,29 @@ function AdminPortal({
     const updateCourse = (course: CourseData): CourseData =>
       normalizeCourseIdentifier(course.code) === courseCode
         ? {
-            ...course,
-            title: nextTitle,
-            faculty: facultyName,
-            ...(isElective
-              ? {
-                  ...(assignedTrack ? { electiveTrack: assignedTrack.name } : {}),
-                  electiveMajor: assignedTrack?.major,
-                  electiveSemester: nextSemester,
-                }
-              : {}),
-            isCore: courseEdit.isCore,
-            level: courseEdit.levels[0],
-            levels: courseEdit.levels,
-            universal: courseEdit.universal,
-            programmes: courseEdit.programmes,
-            lectureHours: courseEdit.weeklyHours,
-            labHours: 0,
-            weeklySessionHours: deriveSessionDistribution(courseEdit.weeklyHours),
-            sessionSplit: deriveSessionDistribution(courseEdit.weeklyHours).join("+"),
-            totalScheduledPeriods: courseEdit.weeklyHours,
-            sections: 1,
-            groupLecturers: courseEdit.groupLecturers,
-          }
+          ...course,
+          title: nextTitle,
+          faculty: facultyName,
+          ...(isElective
+            ? {
+              ...(assignedTrack ? { electiveTrack: assignedTrack.name } : {}),
+              electiveMajor: assignedTrack?.major,
+              electiveSemester: nextSemester,
+            }
+            : {}),
+          isCore: courseEdit.isCore,
+          level: courseEdit.levels[0],
+          levels: courseEdit.levels,
+          universal: courseEdit.universal,
+          programmes: courseEdit.programmes,
+          lectureHours: courseEdit.weeklyHours,
+          labHours: 0,
+          weeklySessionHours: deriveSessionDistribution(courseEdit.weeklyHours),
+          sessionSplit: deriveSessionDistribution(courseEdit.weeklyHours).join("+"),
+          totalScheduledPeriods: courseEdit.weeklyHours,
+          sections: 1,
+          groupLecturers: courseEdit.groupLecturers,
+        }
         : course;
     if (courseEdit.source === "track-elective") {
       setTrackElectiveCourses((previousCourses) => previousCourses.map(updateCourse));
@@ -4654,7 +4646,7 @@ function AdminPortal({
       setExams((previousExams) =>
         previousExams.map((exam) =>
           normalizeCourseIdentifier(exam.code) === courseCode ||
-          normalizeCourseIdentifier(exam.title) === normalizeCourseIdentifier(oldTitle)
+            normalizeCourseIdentifier(exam.title) === normalizeCourseIdentifier(oldTitle)
             ? { ...exam, title: nextTitleBase }
             : exam,
         ),
@@ -4758,20 +4750,20 @@ function AdminPortal({
       previousTracks.map((item) =>
         item.name === trackName
           ? {
-              ...item,
-              [semester === 1 ? "semester1" : "semester2"]: [...semesterCodes, course.code],
-            }
+            ...item,
+            [semester === 1 ? "semester1" : "semester2"]: [...semesterCodes, course.code],
+          }
           : item,
       ),
     );
     const assignElective = (item: CourseData): CourseData =>
       normalizeCourseIdentifier(item.code) === normalizedCode
         ? {
-            ...item,
-            electiveTrack: trackName,
-            electiveMajor: track.major,
-            electiveSemester: semester,
-          }
+          ...item,
+          electiveTrack: trackName,
+          electiveMajor: track.major,
+          electiveSemester: semester,
+        }
         : item;
     const hasCourseEntry = courses.some(
       (item) =>
@@ -4800,7 +4792,7 @@ function AdminPortal({
     setCourses((previousCourses) =>
       previousCourses.map((course) =>
         assignedCodes.has(normalizeCourseIdentifier(course.code)) &&
-        (/\(Elective\)/i.test(course.title) || course.electiveTrack !== undefined)
+          (/\(Elective\)/i.test(course.title) || course.electiveTrack !== undefined)
           ? { ...course, electiveMajor: major }
           : course,
       ),
@@ -4825,11 +4817,11 @@ function AdminPortal({
       previousTracks.map((track) =>
         track.name === trackName
           ? {
-              ...track,
-              [semester === 1 ? "semester1" : "semester2"]: track[
-                semester === 1 ? "semester1" : "semester2"
-              ].filter((code) => normalizeCourseIdentifier(code) !== normalizedCode),
-            }
+            ...track,
+            [semester === 1 ? "semester1" : "semester2"]: track[
+              semester === 1 ? "semester1" : "semester2"
+            ].filter((code) => normalizeCourseIdentifier(code) !== normalizedCode),
+          }
           : track,
       ),
     );
@@ -4947,13 +4939,6 @@ function AdminPortal({
     );
   };
 
-  const handleSaveSettings = () => {
-    setSaveSuccessMsg(
-      `Settings saved successfully! Academic calendar configuration (${currentSemester} · ${academicYear}) and all scheduling engine rules are active.`,
-    );
-    setTimeout(() => setSaveSuccessMsg(null), 4500);
-  };
-
   const handleResetSettings = () => {
     setAcademicYear("2025/26");
     setCurrentSemester("Semester 1");
@@ -4961,57 +4946,8 @@ function AdminPortal({
     setCohortOneEnabled(true);
     setCohortTwoEnabled(true);
     setSaturdayEnabled(false);
-    setMinSessionDurationEnforced(true);
-    setGroupSplitEnforced(true);
-    setProhibitGroupC(true);
-    setSaveSuccessMsg("Reset to institutional defaults. Click Save Settings to persist.");
-    setTimeout(() => setSaveSuccessMsg(null), 3500);
-  };
-
-  const handleVerifyTiming = () => {
-    setTimingVerified(true);
-    setTimeout(() => setTimingVerified(false), 3500);
-  };
-
-  const handleInitiateRollover = () => {
-    const incomplete = [1, 2, 3, 4].filter((s) => !rolloverSteps[s]);
-    if (incomplete.length > 0) {
-      showAppNotification(
-        `Prerequisite Validation Incomplete: Please verify Step(s) ${incomplete.join(", ")} before executing semester rollover.`,
-        "error",
-      );
-      return;
-    }
-    setAcademicRolloverModalOpen(true);
-  };
-
-  const handleConfirmRollover = () => {
-    const nextSem: "Semester 1" | "Semester 2" =
-      currentSemester === "Semester 1" ? "Semester 2" : "Semester 1";
-    let nextYear = academicYear;
-    if (currentSemester === "Semester 2") {
-      const parts = academicYear.split("/");
-      if (parts.length === 2) {
-        const start = parseInt(parts[0], 10);
-        if (!isNaN(start)) {
-          const nextStart = start + 1;
-          const nextEnd = String((nextStart + 1) % 100).padStart(2, "0");
-          nextYear = `${nextStart}/${nextEnd}`;
-        }
-      }
-    }
-
-    setAcademicYear(nextYear);
-    setCurrentSemester(nextSem);
-    setRolloverModalOpen(false);
-    showAppNotification(
-      `Semester Rollover executed successfully! Academic term promoted to ${nextSem} (${nextYear}). Level 100 Cohort 2 merged into Level 200 unified cohort.`,
-      "success",
-    );
-    setRolloverNotice(
-      `Semester Rollover executed successfully! Academic term promoted to ${nextSem} (${nextYear}). Level 100 Cohort 2 merged into Level 200 unified cohort.`,
-    );
-    setTimeout(() => setRolloverNotice(null), 6000);
+    setTimingTemplate(DEFAULT_TIMING_TEMPLATE);
+    showAppNotification("Reset calendar and timing settings to defaults.", "info");
   };
 
   // Global Admin Undo / Redo History Stack
@@ -5139,7 +5075,7 @@ function AdminPortal({
       />
 
       <div key={animKey} className={`portal-content page-slide page-slide--${direction}`}>
-        {/* Global Admin Auto-Save & Undo/Redo Bar */}
+        {/* Global Admin Cloud Sync Bar */}
         <div
           style={{
             display: "flex",
@@ -5173,35 +5109,34 @@ function AdminPortal({
             />
             <strong>
               {autoSaveStatus === "saving"
-                ? "Saving to Cloud..."
+                ? "Saving changes..."
                 : autoSaveStatus === "conflict"
-                  ? "Cloud data changed elsewhere · Reload before saving"
+                  ? "Workspace changed elsewhere · Reload before saving"
                   : autoSaveStatus === "error"
                     ? "Cloud save failed · Changes may not be synced"
                     : cloudStatus === "error"
-                      ? "Cloud unavailable · Using local storage"
+                      ? "Cloud unavailable · Saved locally"
                       : cloudStatus === "connected"
-                        ? "MongoDB Cloud Synced"
+                        ? "Cloud synced"
                         : cloudStatus === "checking"
-                          ? "Checking Cloud Connection..."
-                          : "Local Storage Mode"}
+                          ? "Checking cloud sync..."
+                          : "Local mode"}
             </strong>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
-            {autoSaveStatus === "error" && (
-              <button type="button" className="spreadsheet-btn" onClick={onRetryCloudSync}>
-                Retry sync
-              </button>
-            )}
-            {autoSaveStatus === "conflict" && (
-              <button type="button" className="spreadsheet-btn" onClick={onReloadCloudWorkspace}>
-                Reload latest workspace
-              </button>
-            )}
-            <span style={{ fontSize: "11.5px", color: "var(--muted)" }}>
-              Shortcuts: Ctrl+Z Undo · Ctrl+Y Redo
-            </span>
-          </div>
+          {(autoSaveStatus === "error" || autoSaveStatus === "conflict") && (
+            <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+              {autoSaveStatus === "error" && (
+                <button type="button" className="spreadsheet-btn" onClick={onRetryCloudSync}>
+                  Retry sync
+                </button>
+              )}
+              {autoSaveStatus === "conflict" && (
+                <button type="button" className="spreadsheet-btn" onClick={onReloadCloudWorkspace}>
+                  Reload latest workspace
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* =========================================================================
@@ -5210,27 +5145,31 @@ function AdminPortal({
         {activeTab === "Overview" && (
           <>
             <PageHeading
-              eyebrow="ACADEMIC PLANNING · EXECUTIVE OVERVIEW"
-              title="Institution Timetable Operations."
-              copy="Live monitoring of schedule health, faculty sign-offs, and uploaded curriculum storage."
+              eyebrow="ADMINISTRATION · OVERVIEW"
+              title="Admin Dashboard."
+              copy="Manage term timetables, lecturer approvals, and schedule clashes."
               action={
                 <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                  <button
-                    type="button"
-                    className="spreadsheet-btn"
-                    onClick={() => navigate("Settings")}
-                    title="Upload Courses or Lecturers spreadsheets"
-                  >
-                    <Icon name="cloud-upload" /> Upload Spreadsheets
-                  </button>
-                  <button
-                    type="button"
-                    className="spreadsheet-btn spreadsheet-btn--accent"
-                    onClick={() => setAutoGenModalOpen(true)}
-                    title="Assign courses to levels & auto-generate schedule"
-                  >
-                    <Icon name="calendar-03" /> Auto-Generate Schedule
-                  </button>
+                  {courses.length > 0 && faculty.length > 0 && (
+                    <button
+                      type="button"
+                      className="spreadsheet-btn"
+                      onClick={() => navigate("Settings")}
+                      title="Upload Courses or Lecturers spreadsheets"
+                    >
+                      <Icon name="cloud-upload" /> Upload Spreadsheets
+                    </button>
+                  )}
+                  {courses.length > 0 && (
+                    <button
+                      type="button"
+                      className="spreadsheet-btn spreadsheet-btn--accent"
+                      onClick={() => setAutoGenModalOpen(true)}
+                      title="Assign courses to levels & auto-generate schedule"
+                    >
+                      <Icon name="calendar-03" /> Auto-Generate Schedule
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="spreadsheet-btn spreadsheet-btn--primary"
@@ -5243,16 +5182,16 @@ function AdminPortal({
               }
             />
 
-            {/* Clean-slate Onboarding Flow when Courses or Lecturers are not yet uploaded */}
+            {/* Onboarding Flow when Courses or Lecturers are not yet uploaded */}
             {courses.length === 0 || faculty.length === 0 ? (
               <section className="settings-upload-section" style={{ marginBottom: "24px" }}>
                 <div className="settings-upload-intro">
-                  <span className="settings-upload-eyebrow">ADMIN ONBOARDING · STEP 1 &amp; 2</span>
-                  <h3>Upload Courses &amp; Lecturers to Generate Timetables</h3>
+                  <span className="settings-upload-eyebrow">GETTING STARTED</span>
+                  <h3>Set up your timetable in 3 steps</h3>
                   <p>
-                    Upload your <strong>Courses</strong> spreadsheet and <strong>Lecturers</strong>{" "}
-                    spreadsheet below. Universal courses are grouped by major (never splitting a
-                    major), and level timetables are auto-generated conflict-free.
+                    Upload your <strong>Courses</strong> and <strong>Lecturers</strong>{" "}
+                    spreadsheets below (and <strong>Classrooms</strong> if needed), then generate
+                    your timetables.
                   </p>
                 </div>
 
@@ -5262,9 +5201,8 @@ function AdminPortal({
                 >
                   {/* Step 1: Upload Courses */}
                   <div
-                    className={`settings-upload-card ${
-                      onboardingDragTarget === "courses" ? "is-drag-over" : ""
-                    }`}
+                    className={`settings-upload-card ${onboardingDragTarget === "courses" ? "is-drag-over" : ""
+                      }`}
                     onDragOver={(e) => {
                       e.preventDefault();
                       setOnboardingDragTarget("courses");
@@ -5292,13 +5230,13 @@ function AdminPortal({
                         <div className="upload-card-heading-group">
                           <h4 className="upload-card-title">1. Courses Spreadsheet</h4>
                           <span className="upload-card-badge">
-                            {courses.length > 0 ? `${courses.length} courses ready` : "Required"}
+                            {courses.length > 0 ? `${courses.length} ready` : "Required"}
                           </span>
                         </div>
                       </div>
                       <p className="upload-card-desc">
-                        Upload <code>courses_updated.xlsx</code> or CSV with course codes, levels,
-                        programmes, sections, and session splits.
+                        Upload your courses file (.xlsx or .csv) with course codes, levels, and
+                        programmes.
                       </p>
                     </div>
                     <input
@@ -5344,9 +5282,8 @@ function AdminPortal({
 
                   {/* Step 2: Upload Lecturers */}
                   <div
-                    className={`settings-upload-card ${
-                      onboardingDragTarget === "lecturers" ? "is-drag-over" : ""
-                    }`}
+                    className={`settings-upload-card ${onboardingDragTarget === "lecturers" ? "is-drag-over" : ""
+                      }`}
                     onDragOver={(e) => {
                       e.preventDefault();
                       setOnboardingDragTarget("lecturers");
@@ -5374,13 +5311,13 @@ function AdminPortal({
                         <div className="upload-card-heading-group">
                           <h4 className="upload-card-title">2. Lecturers Spreadsheet</h4>
                           <span className="upload-card-badge">
-                            {faculty.length > 0 ? `${faculty.length} lecturers ready` : "Required"}
+                            {faculty.length > 0 ? `${faculty.length} ready` : "Required"}
                           </span>
                         </div>
                       </div>
                       <p className="upload-card-desc">
-                        Upload <code>teachers_courses_faculty.xlsx</code> or CSV with lecturer
-                        names, departments, and teaching loads.
+                        Upload your lecturers file (.xlsx or .csv) with names, departments, and
+                        emails.
                       </p>
                     </div>
                     <input
@@ -5429,9 +5366,8 @@ function AdminPortal({
 
                   {/* Step 3: Upload Classrooms & Specialized Labs */}
                   <div
-                    className={`settings-upload-card ${
-                      onboardingDragTarget === "rooms" ? "is-drag-over" : ""
-                    }`}
+                    className={`settings-upload-card ${onboardingDragTarget === "rooms" ? "is-drag-over" : ""
+                      }`}
                     onDragOver={(e) => {
                       e.preventDefault();
                       setOnboardingDragTarget("rooms");
@@ -5457,13 +5393,13 @@ function AdminPortal({
                           <Icon name="building-03" />
                         </div>
                         <div className="upload-card-heading-group">
-                          <h4 className="upload-card-title">3. Classrooms Spreadsheet</h4>
-                          <span className="upload-card-badge">{rooms.length} rooms ready</span>
+                          <h4 className="upload-card-title">3. Classrooms (Optional)</h4>
+                          <span className="upload-card-badge">{rooms.length} ready</span>
                         </div>
                       </div>
                       <p className="upload-card-desc">
-                        Upload room names, sizes, and whether a room is specialized (e.g. Robotics
-                        Lab, Computer Lab).
+                        Upload classrooms and labs (.xlsx or .csv) with room names and seat
+                        capacities.
                       </p>
                     </div>
                     <input
@@ -5528,257 +5464,300 @@ function AdminPortal({
                 )}
               </section>
             ) : (
-              /* Timetable Health Gauge & Confirmation Tracker Banner */
-              <div className="health-gauge-card">
-                <div className="gauge-content">
-                  <span className="eyebrow-mini">SCHEDULE INTEGRITY RATING</span>
-                  <h3>Timetable Health: {healthPercentage}%</h3>
-                  <p>
-                    {totalSessions > 0
-                      ? `${conflictFreeSessions} of ${totalSessions} scheduled sessions conflict-free.`
-                      : `${courses.length} courses and ${totalFacultyCount} lecturers in storage.`}
-                  </p>
-                  <div className="gauge-pill-row">
-                    <span className="gauge-pill">
-                      <Icon name="checkmark-circle-02" />{" "}
-                      {conflictCount === 0
-                        ? "Zero hard clashes"
-                        : `${conflictCount} clashes detected`}
+              <>
+                {/* Schedule Status Summary */}
+                <div className="health-gauge-card">
+                  <div className="gauge-content">
+                    <span className="eyebrow-mini">
+                      {safeCurrentSemester} · {academicYear}
                     </span>
-                    <span className="gauge-pill">
-                      <Icon name="user-check-01" /> {confirmedFacultyCount} of {totalFacultyCount}{" "}
-                      Faculty Sign-Offs ({facultyConfirmationPct}%)
-                    </span>
-                    <span className="gauge-pill">
-                      <Icon name="clock-01" /> Standard 9-Period Grid
-                    </span>
+                    <h3>
+                      {totalSessions === 0
+                        ? "No timetable generated yet"
+                        : conflictCount === 0
+                          ? "All scheduled classes are conflict-free"
+                          : `${conflictCount} schedule ${conflictCount === 1 ? "clash needs" : "clashes need"} attention`}
+                    </h3>
+                    <p>
+                      {totalSessions > 0
+                        ? `${conflictFreeSessions} of ${totalSessions} weekly sessions have no clashes.`
+                        : `${courses.length} courses and ${totalFacultyCount} lecturers are ready to schedule.`}
+                    </p>
+                    <div className="gauge-pill-row">
+                      <span className="gauge-pill">
+                        <Icon name="calendar-03" /> {totalSessions} weekly sessions
+                      </span>
+                      <span className="gauge-pill">
+                        <Icon name="clock-01" /> {timeSlots.length} periods/day
+                      </span>
+                    </div>
+                  </div>
+                  <div className="gauge-ring-wrap">
+                    <div className="gauge-ring-number">
+                      {totalSessions > 0 ? `${healthPercentage}%` : "0 sessions"}
+                    </div>
+                    <button
+                      className="primary-action"
+                      onClick={() =>
+                        totalSessions === 0 ? setAutoGenModalOpen(true) : navigate("Timetables")
+                      }
+                    >
+                      {totalSessions === 0
+                        ? "Generate Timetable"
+                        : conflictCount > 0
+                          ? "Resolve Clashes"
+                          : "View Timetables"}{" "}
+                      <Icon name="arrow-right-01" />
+                    </button>
                   </div>
                 </div>
-                <div className="gauge-ring-wrap">
-                  <div className="gauge-ring-number">{healthPercentage}%</div>
-                  <button className="primary-action" onClick={() => navigate("Timetables")}>
-                    Audit Schedule <Icon name="arrow-right-01" />
-                  </button>
-                </div>
-              </div>
-            )}
 
-            {/* Metrics */}
-            <div className="metrics">
-              {[
-                [
-                  "Active courses",
-                  courses.length.toString(),
-                  `${new Set(courses.map((c) => c.department)).size} departments`,
-                ],
-                [
-                  "Rooms available",
-                  `${availableRoomCount} / ${rooms.length}`,
-                  `${inUseRoomCount} currently in use`,
-                ],
-                [
-                  "Lecturers stored",
-                  totalFacultyCount.toString(),
-                  `${totalFacultyCount - confirmedFacultyCount} pending sign-off`,
-                ],
-                [
-                  "Open conflicts",
-                  conflictCount.toString().padStart(2, "0"),
-                  conflictCount === 0 ? "All resolved" : "Attention required",
-                ],
-              ].map((metric, index) => (
-                <article
-                  key={metric[0]}
-                  className={index === 3 && conflictCount > 0 ? "attention" : ""}
-                >
-                  <span>{metric[0]}</span>
-                  <strong>{metric[1]}</strong>
-                  <small>{metric[2]}</small>
-                </article>
-              ))}
-            </div>
-
-            {/* Faculty Confirmation & Quick Navigation Grid */}
-            <div className="admin-grid" style={{ marginTop: "24px" }}>
-              {/* Faculty Confirmation Tracker */}
-              <section className="operations">
-                <div className="section-title">
-                  <div>
-                    <span>FACULTY COMPLIANCE &amp; ADMIN REVIEW</span>
-                    <h3>Timetable Sign-Off &amp; Approval</h3>
-                  </div>
-                  <div
-                    style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}
-                  >
-                    <span className="muted-label">
-                      {confirmedFacultyCount} confirmed ·{" "}
-                      {faculty.filter((f) => f.adminApproved).length} approved
-                    </span>
-                    {faculty.some((f) => f.confirmed && !f.adminApproved) && (
-                      <button
-                        type="button"
-                        className="spreadsheet-btn spreadsheet-btn--primary"
-                        onClick={() => {
-                          const nowLabel = new Date().toLocaleDateString(undefined, {
-                            month: "short",
-                            day: "numeric",
-                          });
-                          const now = new Date().toISOString();
-                          setFaculty((prev) =>
-                            prev.map((item) =>
-                              item.confirmed && !item.adminApproved
-                                ? approveTimetable(item, "Admin", now)
-                                : item,
-                            ),
-                          );
-                          showAppNotification(
-                            "Approved all confirmed lecturer timetables.",
-                            "success",
-                          );
-                        }}
-                      >
-                        Approve All Confirmed
-                      </button>
-                    )}
-                  </div>
+                {/* Metrics */}
+                <div className="metrics">
+                  {[
+                    {
+                      label: "Courses",
+                      value: courses.length.toString(),
+                      detail: `${new Set(courses.map((c) => c.department)).size} departments`,
+                      onOpen: () => navigate("Academics"),
+                    },
+                    {
+                      label: "Classrooms",
+                      value: rooms.length.toString(),
+                      detail:
+                        maintenanceRoomCount > 0
+                          ? `${operationalRoomCount} operational · ${maintenanceRoomCount} in maintenance`
+                          : `${operationalRoomCount} operational`,
+                      onOpen: () => navigate("Facilities"),
+                    },
+                    {
+                      label: "Lecturers",
+                      value: totalFacultyCount.toString(),
+                      detail: `${confirmedFacultyCount} confirmed · ${approvedFacultyCount} approved`,
+                      onOpen: () => {
+                        setOpenLecturersOnCourses(true);
+                        navigate("Academics");
+                      },
+                    },
+                    {
+                      label: "Schedule clashes",
+                      value: conflictCount.toString(),
+                      detail: conflictCount === 0 ? "No conflicts" : "Click to review",
+                      onOpen: () => navigate("Timetables"),
+                      attention: conflictCount > 0,
+                    },
+                  ].map((metric) => (
+                    <article
+                      key={metric.label}
+                      className={metric.attention ? "attention" : ""}
+                      role="button"
+                      tabIndex={0}
+                      style={{ cursor: "pointer" }}
+                      onClick={metric.onOpen}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          metric.onOpen();
+                        }
+                      }}
+                    >
+                      <span>{metric.label}</span>
+                      <strong>{metric.value}</strong>
+                      <small>{metric.detail}</small>
+                    </article>
+                  ))}
                 </div>
-                {faculty.length === 0 ? (
-                  <p style={{ color: "var(--muted)", fontSize: "13px", marginTop: "12px" }}>
-                    No lecturers loaded yet. Upload <code>teachers_courses_faculty.xlsx</code> in
-                    Settings or add lecturers on the Academics page.
-                  </p>
-                ) : (
-                  <div style={{ display: "grid", gap: "10px", marginTop: "12px" }}>
-                    {faculty.slice(0, 6).map((f) => (
+
+                {/* Lecturer Sign-Off & Approval Tracker */}
+                <div className="admin-grid" style={{ marginTop: "24px" }}>
+                  <section className="operations">
+                    <div className="section-title">
+                      <div>
+                        <span>LECTURER TIMETABLE APPROVALS</span>
+                        <h3>Sign-Off &amp; Review</h3>
+                      </div>
                       <div
-                        key={f.id}
                         style={{
                           display: "flex",
                           alignItems: "center",
-                          justifyContent: "space-between",
+                          gap: "8px",
                           flexWrap: "wrap",
-                          gap: "10px",
-                          padding: "10px 14px",
-                          background: "#fff",
-                          border: "1px solid #e5e5e5",
-                          borderRadius: "8px",
                         }}
                       >
-                        <div>
-                          <strong style={{ fontSize: "13px", display: "block" }}>{f.name}</strong>
-                          <span style={{ fontSize: "11px", color: "#666", display: "block" }}>
-                            {f.department} · {f.email || "No @acity.edu.gh email"} · {f.loadHours}{" "}
-                            hrs
-                          </span>
-                          {f.unavailability.length > 0 && (
-                            <span style={{ fontSize: "11px", color: "#b42318", fontWeight: 600 }}>
-                              Unavailable: {formatUnavailabilityString(f.unavailability)}
-                            </span>
-                          )}
-                        </div>
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: "8px",
-                            flexWrap: "wrap",
-                          }}
-                        >
-                          {f.adminApproved ? (
-                            <span className="badge-confirmed">
-                              <Icon name="checkmark-circle-02" /> Approved
-                            </span>
-                          ) : f.confirmed ? (
-                            <span
-                              className="badge-confirmed"
-                              style={{
-                                background: "#f0fdf4",
-                                color: "#166534",
-                                borderColor: "#bbf7d0",
-                              }}
-                            >
-                              <Icon name="checkmark-circle-02" /> Confirmed · Review
-                            </span>
-                          ) : (
-                            <span className="badge-pending">
-                              <Icon name="clock-01" /> Pending Teacher
-                            </span>
-                          )}
+                        <span className="muted-label">
+                          {confirmedFacultyCount} confirmed · {approvedFacultyCount} approved
+                        </span>
+                        {faculty.some((f) => f.confirmed && !f.adminApproved) && (
                           <button
                             type="button"
-                            disabled={!f.confirmed && !f.adminApproved}
-                            style={{
-                              fontSize: "11px",
-                              padding: "4px 8px",
-                              border: "1px solid #ccc",
-                              background: "#fff",
-                              borderRadius: "4px",
-                              cursor: !f.confirmed && !f.adminApproved ? "not-allowed" : "pointer",
-                            }}
-                            onClick={() => {
-                              setViewMode("lecturer");
-                              setSelectedLecturer(f.name);
-                              navigate("Timetables");
-                            }}
-                          >
-                            View
-                          </button>
-                          <button
-                            type="button"
-                            style={{
-                              fontSize: "11px",
-                              padding: "4px 8px",
-                              border:
-                                f.confirmed && !f.adminApproved
-                                  ? "1px solid #111"
-                                  : "1px solid #ccc",
-                              background: f.confirmed && !f.adminApproved ? "#111" : "#fafafa",
-                              color: f.confirmed && !f.adminApproved ? "#fff" : "#111",
-                              borderRadius: "4px",
-                              cursor: "pointer",
-                              fontWeight: 600,
-                            }}
+                            className="spreadsheet-btn spreadsheet-btn--primary"
                             onClick={() => {
                               const now = new Date().toISOString();
                               setFaculty((prev) =>
-                                prev.map((item) => {
-                                  if (item.id !== f.id) return item;
-                                  if (item.adminApproved) {
-                                    return {
-                                      ...item,
-                                      adminApproved: false,
-                                      adminApprovedAt: null,
-                                      approvalStatus: "Lecturer confirmed",
-                                    };
-                                  }
-                                  return approveTimetable(item, "Admin", now);
-                                }),
+                                prev.map((item) =>
+                                  item.confirmed && !item.adminApproved
+                                    ? approveTimetable(item, "Admin", now)
+                                    : item,
+                                ),
+                              );
+                              showAppNotification(
+                                "Approved all confirmed lecturer timetables.",
+                                "success",
                               );
                             }}
                           >
-                            {f.adminApproved ? "Revoke" : "Approve"}
+                            Approve All Confirmed
                           </button>
-                        </div>
+                        )}
                       </div>
-                    ))}
-                    {faculty.length > 6 && (
-                      <button
-                        type="button"
-                        className="spreadsheet-btn"
-                        style={{ justifySelf: "start" }}
-                        onClick={() => {
-                          setOpenLecturersOnCourses(true);
-                          navigate("Academics");
-                        }}
-                      >
-                        View all {faculty.length} lecturers &rarr;
-                      </button>
-                    )}
-                  </div>
-                )}
-              </section>
+                    </div>
+                    <div style={{ display: "grid", gap: "10px", marginTop: "12px" }}>
+                      {prioritizedFaculty.slice(0, 6).map((f) => {
+                        const scheduledHours = semesterEvents
+                          .filter((ev) => eventIncludesLecturer(ev, f.name))
+                          .reduce((sum, ev) => sum + (ev.span || 1), 0);
+                        const displayHours = scheduledHours > 0 ? scheduledHours : f.loadHours;
+                        const details = [
+                          f.department,
+                          f.email || "",
+                          displayHours > 0 ? `${displayHours} hrs/wk` : "",
+                        ].filter(Boolean);
 
-            </div>
+                        return (
+                          <div
+                            key={f.id}
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              flexWrap: "wrap",
+                              gap: "10px",
+                              padding: "10px 14px",
+                              background: "#fff",
+                              border: "1px solid #e5e5e5",
+                              borderRadius: "8px",
+                            }}
+                          >
+                            <div>
+                              <strong style={{ fontSize: "13px", display: "block" }}>{f.name}</strong>
+                              <span style={{ fontSize: "11px", color: "#666", display: "block" }}>
+                                {details.join(" · ")}
+                              </span>
+                              {f.unavailability.length > 0 && (
+                                <span style={{ fontSize: "11px", color: "#b42318", fontWeight: 600 }}>
+                                  Unavailable: {formatUnavailabilityString(f.unavailability)}
+                                </span>
+                              )}
+                            </div>
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: "8px",
+                                flexWrap: "wrap",
+                              }}
+                            >
+                              {f.adminApproved ? (
+                                <span className="badge-confirmed">
+                                  <Icon name="checkmark-circle-02" /> Approved
+                                </span>
+                              ) : f.confirmed ? (
+                                <span
+                                  className="badge-confirmed"
+                                  style={{
+                                    background: "#f0fdf4",
+                                    color: "#166534",
+                                    borderColor: "#bbf7d0",
+                                  }}
+                                >
+                                  <Icon name="checkmark-circle-02" /> Ready for Review
+                                </span>
+                              ) : f.approvalStatus === "Revision requested" ? (
+                                <span className="badge-pending">
+                                  <Icon name="clock-01" /> Revision Requested
+                                </span>
+                              ) : (
+                                <span className="badge-pending">
+                                  <Icon name="clock-01" /> Awaiting Lecturer
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                style={{
+                                  fontSize: "11px",
+                                  padding: "4px 8px",
+                                  border: "1px solid #ccc",
+                                  background: "#fff",
+                                  borderRadius: "4px",
+                                  cursor: "pointer",
+                                }}
+                                onClick={() => {
+                                  setViewMode("lecturer");
+                                  setSelectedLecturer(f.name);
+                                  navigate("Timetables");
+                                }}
+                              >
+                                Schedule
+                              </button>
+                              {(f.confirmed || f.adminApproved) && (
+                                <button
+                                  type="button"
+                                  style={{
+                                    fontSize: "11px",
+                                    padding: "4px 8px",
+                                    border:
+                                      f.confirmed && !f.adminApproved
+                                        ? "1px solid #111"
+                                        : "1px solid #ccc",
+                                    background: f.confirmed && !f.adminApproved ? "#111" : "#fafafa",
+                                    color: f.confirmed && !f.adminApproved ? "#fff" : "#111",
+                                    borderRadius: "4px",
+                                    cursor: "pointer",
+                                    fontWeight: 600,
+                                  }}
+                                  onClick={() => {
+                                    const now = new Date().toISOString();
+                                    setFaculty((prev) =>
+                                      prev.map((item) => {
+                                        if (item.id !== f.id) return item;
+                                        if (item.adminApproved) {
+                                          return {
+                                            ...item,
+                                            adminApproved: false,
+                                            adminApprovedAt: null,
+                                            approvalStatus: "Lecturer confirmed",
+                                          };
+                                        }
+                                        return approveTimetable(item, "Admin", now);
+                                      }),
+                                    );
+                                  }}
+                                >
+                                  {f.adminApproved ? "Revoke" : "Approve"}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                      {faculty.length > 6 && (
+                        <button
+                          type="button"
+                          className="spreadsheet-btn"
+                          style={{ justifySelf: "start" }}
+                          onClick={() => {
+                            setOpenLecturersOnCourses(true);
+                            navigate("Academics");
+                          }}
+                        >
+                          View all {faculty.length} lecturers &rarr;
+                        </button>
+                      )}
+                    </div>
+                  </section>
+                </div>
+              </>
+            )}
           </>
         )}
 
@@ -5887,11 +5866,55 @@ function AdminPortal({
                     targetRef={timetableRef}
                     filename="academic-city-master-timetable.pdf"
                     className="tt-action-btn"
+                    pdfData={{
+                      title: `Academic City University · ${viewMode === "programme"
+                        ? programmeTimetableTitle
+                        : viewMode === "lecturer"
+                          ? `Faculty Timetable: ${selectedLecturerMember?.name ?? "Select a lecturer"}`
+                          : viewMode === "classroom"
+                            ? `Classroom Occupancy: ${selectedRoom}`
+                            : `Course Timetable: ${selectedCourseCode || "Select a course"}`
+                        }`,
+                      subtitle: `${currentSemester} · ${academicYear} Academic Year · ${timeSlots.length} Daily Periods`,
+                      events: adminTimetableEvents,
+                      timeSlots,
+                      includeSaturday:
+                        saturdayEnabled || adminTimetableEvents.some((event) => event.day === 5),
+                    }}
                   />
                   <TimetablePngButton
                     targetRef={timetableRef}
                     filename="academic-city-master-timetable.png"
                   />
+                  <button
+                    type="button"
+                    className="timetable-print-btn"
+                    onClick={() => {
+                      const scopeLabel =
+                        viewMode === "programme"
+                          ? `${selectedMajor}-L${selectedLevel}`
+                          : viewMode === "lecturer"
+                            ? selectedLecturerMember?.name || "lecturer"
+                            : viewMode === "classroom"
+                              ? selectedRoom
+                              : selectedCourseCode || "course";
+                      const safeSlug = scopeLabel.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+                      triggerGoogleCalendarSync(
+                        `acity-${safeSlug}-timetable.ics`,
+                        adminTimetableEvents,
+                        {
+                          calendarName: `ACity ${scopeLabel} Timetable`,
+                          semesterStartDate,
+                          semesterEndDate,
+                          teachingWeeks,
+                        },
+                        "No scheduled classes in the current timetable view to sync.",
+                      );
+                    }}
+                    title="Export current timetable for Google Calendar"
+                  >
+                    <Icon name="calendar-03" /> Google Calendar
+                  </button>
                 </div>
               </div>
 
@@ -6163,7 +6186,7 @@ function AdminPortal({
                             ? `Teacher confirmed (${reviewedLecturer.confirmedAt || "Signed off"}) — Ready for Admin review`
                             : reviewedLecturer.approvalStatus === "Revision requested"
                               ? "Revision requested by lecturer"
-                            : "Awaiting teacher confirmation"}
+                              : "Awaiting teacher confirmation"}
                       </div>
                     </div>
                     <div style={{ display: "flex", gap: "8px" }}>
@@ -6181,11 +6204,11 @@ function AdminPortal({
                               prev.map((item) =>
                                 item.id === reviewedLecturer.id
                                   ? requestTimetableRevision(
-                                      item,
-                                      "Admin",
-                                      reason,
-                                      now,
-                                    )
+                                    item,
+                                    "Admin",
+                                    reason,
+                                    now,
+                                  )
                                   : item,
                               ),
                             );
@@ -6209,11 +6232,11 @@ function AdminPortal({
                               item.id === reviewedLecturer.id
                                 ? item.adminApproved
                                   ? {
-                                      ...item,
-                                      adminApproved: false,
-                                      adminApprovedAt: null,
-                                      approvalStatus: "Lecturer confirmed",
-                                    }
+                                    ...item,
+                                    adminApproved: false,
+                                    adminApprovedAt: null,
+                                    approvalStatus: "Lecturer confirmed",
+                                  }
                                   : approveTimetable(item, "Admin", now)
                                 : item,
                             ),
@@ -6266,7 +6289,7 @@ function AdminPortal({
               </div>
 
               {(viewMode === "lecturer" && !selectedLecturerMember) ||
-              (viewMode === "course" && !selectedCourseCode) ? (
+                (viewMode === "course" && !selectedCourseCode) ? (
                 <p className="teacher-empty-state" role="status">
                   {viewMode === "lecturer"
                     ? "Choose an individual lecturer above to view their timetable."
@@ -6402,149 +6425,27 @@ function AdminPortal({
             <PageHeading
               eyebrow="ADMINISTRATION · SYSTEM RULES"
               title="Timetable & Calendar Settings."
-              copy="Timing template engine, workweek policies, and Move to Next Semester rollover workflow."
+              copy="Term calendar, period timing template, and semester rollover. Changes save automatically."
               action={
-                <div
-                  style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}
+                <button
+                  type="button"
+                  onClick={handleResetSettings}
+                  style={{
+                    padding: "8px 14px",
+                    border: "1px solid #d1d5db",
+                    borderRadius: "6px",
+                    background: "#fff",
+                    fontSize: "12.5px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
                 >
-                  <button
-                    type="button"
-                    onClick={handleResetSettings}
-                    style={{
-                      padding: "8px 14px",
-                      border: "1px solid #d1d5db",
-                      borderRadius: "6px",
-                      background: "#fff",
-                      fontSize: "12.5px",
-                      fontWeight: 600,
-                      cursor: "pointer",
-                    }}
-                  >
-                    Reset Defaults
-                  </button>
-                  <button
-                    type="button"
-                    className="primary-action"
-                    style={{
-                      background: "#000",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "6px",
-                      padding: "8px 16px",
-                      fontSize: "12.5px",
-                    }}
-                    onClick={handleSaveSettings}
-                  >
-                    <Icon name="checkmark-circle-02" /> Save Settings
-                  </button>
-                </div>
+                  Reset Defaults
+                </button>
               }
             />
 
-            {/* Notification Banner: Save confirmation */}
-            {saveSuccessMsg && (
-              <div
-                style={{
-                  background: "#f0fdf4",
-                  border: "1px solid #86efac",
-                  borderRadius: "8px",
-                  padding: "12px 16px",
-                  marginBottom: "20px",
-                  color: "#166534",
-                  fontSize: "13px",
-                  fontWeight: 600,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "10px",
-                }}
-              >
-                <Icon name="checkmark-circle-02" />
-                <span>{saveSuccessMsg}</span>
-              </div>
-            )}
-
-            {/* Notification Banner: Rollover Notice */}
-            {rolloverNotice && (
-              <div
-                style={{
-                  background: "#f0fdf4",
-                  border: "1px solid #bbf7d0",
-                  borderRadius: "8px",
-                  padding: "12px 16px",
-                  marginBottom: "20px",
-                  color: "#166534",
-                  fontSize: "13px",
-                  fontWeight: 600,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: "10px",
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                  <Icon name="refresh" />
-                  <span>{rolloverNotice}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setRolloverNotice(null)}
-                  style={{
-                    background: "none",
-                    border: "none",
-                    fontSize: "16px",
-                    cursor: "pointer",
-                    color: "#166534",
-                  }}
-                >
-                  &times;
-                </button>
-              </div>
-            )}
-
             <div className="settings-layout">
-              {/* Compact MongoDB Atlas Cloud Storage Status */}
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  flexWrap: "wrap",
-                  gap: "10px",
-                  padding: "10px 14px",
-                  borderRadius: "10px",
-                  border: "1px solid var(--border)",
-                  background: cloudStatus === "connected" ? "#f0fdf4" : "#fafafa",
-                  fontSize: "12.5px",
-                }}
-              >
-                <span style={{ fontWeight: 600, color: "#111" }}>
-                  {cloudStatus === "connected"
-                    ? "MongoDB Atlas Connected (Academic-City-Calender) — Spreadsheets & settings auto-sync"
-                    : cloudStatus === "checking"
-                      ? "Checking MongoDB Cloud connection..."
-                      : cloudStatus === "error"
-                        ? "MongoDB Cloud is unavailable. Changes remain in local storage and may not be synced."
-                        : "Local Storage Mode — Add MONGODB_URI to sync to MongoDB Atlas"}
-                </span>
-                <span
-                  style={{
-                    padding: "3px 10px",
-                    borderRadius: "999px",
-                    fontSize: "11px",
-                    fontWeight: 700,
-                    background: cloudStatus === "connected" ? "#166534" : "#111",
-                    color: "#fff",
-                  }}
-                >
-                  {cloudStatus === "connected"
-                    ? "Atlas Live Sync"
-                    : cloudStatus === "checking"
-                      ? "Connecting..."
-                      : cloudStatus === "error"
-                        ? "Cloud Error"
-                        : "Local Cache"}
-                </span>
-              </div>
 
               {/* Spreadsheet Upload Center */}
               <SettingsSpreadsheetUploadCenter
@@ -6724,28 +6625,6 @@ function AdminPortal({
                     duration. All grids, auto-scheduling, and calendar exports update automatically.
                   </p>
                   <div style={{ marginTop: "12px", display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                    <button
-                      type="button"
-                      onClick={handleVerifyTiming}
-                      style={{
-                        fontSize: "11px",
-                        fontWeight: 600,
-                        padding: "6px 12px",
-                        border: "1px solid #111",
-                        borderRadius: "4px",
-                        background: timingVerified ? "#111" : "#fff",
-                        color: timingVerified ? "#fff" : "#111",
-                        cursor: "pointer",
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: "6px",
-                      }}
-                    >
-                      <Icon name="checkmark-circle-02" />
-                      {timingVerified
-                        ? `Grid Verified (${timeSlots.length} Periods)`
-                        : "Verify Period Slots"}
-                    </button>
                     <button
                       type="button"
                       onClick={() => {
@@ -7042,169 +6921,46 @@ function AdminPortal({
                 </div>
               </section>
 
-              {/* Move to Next Semester Workflow */}
+              {/* Academic Term Rollover */}
               <section
                 className="settings-section"
                 style={{ borderTop: "2px solid #000", paddingTop: "28px" }}
               >
                 <div>
-                  <h3 style={{ color: "#000" }}>Move to Next Semester Workflow</h3>
-                  <p>Execute academic term rollover with multi-step validation checklist.</p>
-                  <div
-                    style={{
-                      marginTop: "16px",
-                      padding: "10px 12px",
-                      background: "#f9fafb",
-                      border: "1px solid #e5e7eb",
-                      borderRadius: "6px",
-                      fontSize: "12px",
-                    }}
-                  >
-                    <strong>Current Active Term:</strong>
-                    <div style={{ marginTop: "4px", fontSize: "13px", fontWeight: 700 }}>
-                      {currentSemester} · {academicYear}
-                    </div>
-                  </div>
+                  <h3 style={{ color: "#000" }}>Academic Term Rollover</h3>
+                  <p>
+                    Advance to the next semester or academic year and archive or update schedules.
+                  </p>
                 </div>
                 <div
                   style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: "12px",
                     background: "#fff",
                     border: "1px solid #e0e0e0",
                     borderRadius: "8px",
-                    padding: "20px",
+                    padding: "16px 20px",
                   }}
                 >
-                  <div style={{ marginBottom: "16px" }}>
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        marginBottom: "8px",
-                      }}
-                    >
-                      <span style={{ fontSize: "13px", fontWeight: 700 }}>
-                        Rollover Validation Checklist
-                      </span>
-                      <span style={{ fontSize: "11.5px", color: "#6b7280" }}>
-                        {[1, 2, 3, 4].filter((s) => rolloverSteps[s]).length} of 4 verified
-                      </span>
+                  <div>
+                    <div style={{ fontSize: "11px", color: "#6b7280", fontWeight: 600 }}>
+                      CURRENT ACTIVE TERM
                     </div>
-                    <div
-                      style={{
-                        height: "4px",
-                        background: "#e5e7eb",
-                        borderRadius: "2px",
-                        overflow: "hidden",
-                      }}
-                    >
-                      <div
-                        style={{
-                          height: "100%",
-                          width: `${([1, 2, 3, 4].filter((s) => rolloverSteps[s]).length / 4) * 100}%`,
-                          background: "#000",
-                          transition: "width 0.2s ease",
-                        }}
-                      />
+                    <div style={{ marginTop: "2px", fontSize: "14px", fontWeight: 700 }}>
+                      {currentSemester} · {academicYear}
                     </div>
                   </div>
-
-                  <div style={{ display: "grid", gap: "10px", marginBottom: "20px" }}>
-                    {[
-                      {
-                        id: 1,
-                        label: "Course & lecturer rosters verified",
-                        detail:
-                          "Uploaded curriculum and lecturer assignments confirmed for term rollover",
-                      },
-                      {
-                        id: 2,
-                        label: "Level 100 Cohort 2 merged into Level 200 unified cohort",
-                        detail: "Harmonization of foundational stream into standard curriculum",
-                      },
-                      {
-                        id: 3,
-                        label: "Faculty workload and confirmation sign-offs vetted",
-                        detail: "Teaching allocations confirmed with departmental heads",
-                      },
-                      {
-                        id: 4,
-                        label: "Classroom audit and summer maintenance clearance passed",
-                        detail: "Physical and lab facilities inspected and cleared for instruction",
-                      },
-                    ].map((step) => {
-                      const isVerified = rolloverSteps[step.id];
-                      return (
-                        <div
-                          key={step.id}
-                          onClick={() =>
-                            setRolloverSteps((prev) => ({ ...prev, [step.id]: !prev[step.id] }))
-                          }
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            padding: "10px 12px",
-                            background: isVerified ? "#f9fafb" : "#fff",
-                            border: isVerified ? "1px solid #e5e7eb" : "1px solid #fed7aa",
-                            borderRadius: "6px",
-                            cursor: "pointer",
-                            transition: "background 0.15s ease",
-                          }}
-                        >
-                          <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-                            <input
-                              type="checkbox"
-                              checked={isVerified}
-                              onChange={() => {}} // handled by parent onClick
-                              style={{
-                                width: "16px",
-                                height: "16px",
-                                cursor: "pointer",
-                                accentColor: "#000",
-                              }}
-                            />
-                            <div>
-                              <div style={{ fontSize: "12.5px", fontWeight: 600, color: "#111" }}>
-                                Step {step.id}: {step.label}
-                              </div>
-                              <div style={{ fontSize: "11px", color: "#6b7280" }}>
-                                {step.detail}
-                              </div>
-                            </div>
-                          </div>
-                          <span
-                            style={{
-                              fontSize: "10px",
-                              fontWeight: 700,
-                              padding: "2px 6px",
-                              borderRadius: "4px",
-                              background: isVerified ? "#ecfdf5" : "#fff7ed",
-                              color: isVerified ? "#047857" : "#c2410c",
-                            }}
-                          >
-                            {isVerified ? "VERIFIED" : "PENDING"}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <div
-                    style={{ display: "flex", gap: "12px", alignItems: "center", flexWrap: "wrap" }}
+                  <button
+                    type="button"
+                    className="primary-action"
+                    style={{ background: "#000", padding: "10px 18px", fontSize: "13px" }}
+                    onClick={() => setAcademicRolloverModalOpen(true)}
                   >
-                    <button
-                      type="button"
-                      className="primary-action"
-                      style={{ background: "#000", padding: "10px 18px", fontSize: "13px" }}
-                      onClick={handleInitiateRollover}
-                    >
-                      <Icon name="arrow-right-01" /> Initiate Semester Rollover
-                    </button>
-                    <span style={{ fontSize: "12px", color: "#6b7280" }}>
-                      * Multi-step term migration will advance cohort rosters and archive schedules.
-                    </span>
-                  </div>
+                    <Icon name="refresh" /> Open Term Rollover
+                  </button>
                 </div>
               </section>
 
@@ -7362,10 +7118,10 @@ function AdminPortal({
                       value={
                         isAdminRescheduleSelectionAvailable
                           ? getScheduleSuggestionKey({
-                              day: newDay,
-                              slot: newSlot,
-                              roomCode: newRoom,
-                            })
+                            day: newDay,
+                            slot: newSlot,
+                            roomCode: newRoom,
+                          })
                           : ""
                       }
                       onChange={(e) => {
@@ -7436,157 +7192,6 @@ function AdminPortal({
                 >
                   Save & Apply Move
                 </button>
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )}
-
-      {/* =========================================================================
-          MODAL: REDESIGNED SEMESTER & COHORT ROLLOVER
-          ========================================================================= */}
-      {rolloverModalOpen &&
-        createPortal(
-          <div className="modal-backdrop" onClick={() => setRolloverModalOpen(false)}>
-            <div className="rollover-modal-dialog" onClick={(e) => e.stopPropagation()}>
-              {/* Modal Header */}
-              <div className="rollover-modal-header">
-                <div className="rollover-header-info">
-                  <div className="rollover-header-icon-wrap">
-                    <Icon name="refresh" />
-                  </div>
-                  <div className="rollover-header-titles">
-                    <h3>Execute Semester &amp; Cohort Rollover</h3>
-                    <p>Institutional term progression &amp; roster advancement engine</p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="rollover-modal-close"
-                  onClick={() => setRolloverModalOpen(false)}
-                  aria-label="Close modal"
-                >
-                  &times;
-                </button>
-              </div>
-
-              {/* Modal Body */}
-              <div className="rollover-modal-body">
-                {/* Term Transition Banner */}
-                <div className="rollover-transition-banner">
-                  <div className="rollover-term-node">
-                    <span className="rollover-node-label">Archiving Current Term</span>
-                    <span className="rollover-node-term">{currentSemester}</span>
-                    <span className="rollover-node-year">Academic Year {academicYear}</span>
-                    <span className="rollover-term-badge rollover-term-badge--archive">
-                      Historical Snapshot
-                    </span>
-                  </div>
-
-                  <div className="rollover-arrow-connector">
-                    <Icon name="arrow-right-01" />
-                  </div>
-
-                  <div
-                    className="rollover-term-node"
-                    style={{ textAlign: "right", alignItems: "flex-end" }}
-                  >
-                    <span className="rollover-node-label">Activating New Term</span>
-                    <span className="rollover-node-term">
-                      {currentSemester === "Semester 1" ? "Semester 2" : "Semester 1"}
-                    </span>
-                    <span className="rollover-node-year">
-                      Academic Year{" "}
-                      {currentSemester === "Semester 1"
-                        ? academicYear
-                        : (() => {
-                            const parts = academicYear.split("/");
-                            const start = parseInt(parts[0], 10);
-                            return !isNaN(start)
-                              ? `${start + 1}/${String((start + 2) % 100).padStart(2, "0")}`
-                              : "2026/27";
-                          })()}
-                    </span>
-                    <span className="rollover-term-badge rollover-term-badge--activate">
-                      Live Active Term
-                    </span>
-                  </div>
-                </div>
-
-                {/* Institutional Impact Stack */}
-                <div className="rollover-impact-stack">
-                  <div className="rollover-impact-item">
-                    <div className="rollover-impact-icon">
-                      <Icon name="user-group" />
-                    </div>
-                    <div className="rollover-impact-content">
-                      <strong>Cohort Unification &amp; Progression</strong>
-                      <p>
-                        Level 100 Cohort 1 &amp; Cohort 2 merge into unified Level 200. Continuing
-                        levels advance (L200 &rarr; L300, L300 &rarr; L400).
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="rollover-impact-item">
-                    <div className="rollover-impact-icon">
-                      <Icon name="award-01" />
-                    </div>
-                    <div className="rollover-impact-content">
-                      <strong>Level 400 Graduation &amp; Alumni Registry</strong>
-                      <p>
-                        Final-year cohorts complete degree requirements and transfer into the
-                        permanent alumni archive.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="rollover-impact-item">
-                    <div className="rollover-impact-icon">
-                      <Icon name="calendar-03" />
-                    </div>
-                    <div className="rollover-impact-content">
-                      <strong>Timetable Archival &amp; Fresh Grid</strong>
-                      <p>
-                        Active timetable sessions lock into immutable history. A clean grid is
-                        prepared for conflict-free scheduling of the incoming term.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Automatic Clearance Card */}
-                <div className="rollover-preferences">
-                  <span className="rollover-pref-label">
-                    <Icon name="checkmark-circle-02" /> All 4 SIS, faculty load, and classroom
-                    clearance prerequisites confirmed passed.
-                  </span>
-                </div>
-              </div>
-
-              {/* Modal Footer */}
-              <div className="rollover-modal-footer">
-                <div className="rollover-footer-status">
-                  <span className="rollover-status-dot" />
-                  <span>Clearance Verified</span>
-                </div>
-
-                <div className="rollover-footer-actions">
-                  <button
-                    type="button"
-                    className="rollover-cancel-btn"
-                    onClick={() => setRolloverModalOpen(false)}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    className="rollover-confirm-btn"
-                    onClick={handleConfirmRollover}
-                  >
-                    <Icon name="refresh" /> Confirm &amp; Execute Rollover
-                  </button>
-                </div>
               </div>
             </div>
           </div>,
@@ -7713,11 +7318,11 @@ function AdminPortal({
                             setCourseEdit((current) =>
                               current
                                 ? {
-                                    ...current,
-                                    isCore: event.target.value === "Core",
-                                    electiveTrack:
-                                      event.target.value === "Core" ? "" : current.electiveTrack,
-                                  }
+                                  ...current,
+                                  isCore: event.target.value === "Core",
+                                  electiveTrack:
+                                    event.target.value === "Core" ? "" : current.electiveTrack,
+                                }
                                 : current,
                             )
                           }
@@ -7737,12 +7342,12 @@ function AdminPortal({
                             setCourseEdit((current) =>
                               current
                                 ? {
-                                    ...current,
-                                    weeklyHours: Math.max(
-                                      1,
-                                      Math.min(9, Number(event.target.value) || 1),
-                                    ),
-                                  }
+                                  ...current,
+                                  weeklyHours: Math.max(
+                                    1,
+                                    Math.min(9, Number(event.target.value) || 1),
+                                  ),
+                                }
                                 : current,
                             )
                           }
@@ -7781,15 +7386,15 @@ function AdminPortal({
                             setCourseEdit((current) =>
                               current
                                 ? {
-                                    ...current,
-                                    universal,
-                                    programmes: universal
-                                      ? ""
-                                      : getProgrammeListValue(
-                                          getCourseMajorCodes(current.programmes, false),
-                                          academicProgrammes,
-                                        ),
-                                  }
+                                  ...current,
+                                  universal,
+                                  programmes: universal
+                                    ? ""
+                                    : getProgrammeListValue(
+                                      getCourseMajorCodes(current.programmes, false),
+                                      academicProgrammes,
+                                    ),
+                                }
                                 : current,
                             )
                           }
@@ -7797,13 +7402,13 @@ function AdminPortal({
                             setCourseEdit((current) =>
                               current
                                 ? {
-                                    ...current,
-                                    universal: false,
-                                    programmes: getProgrammeListValue(
-                                      majors,
-                                      academicProgrammes,
-                                    ),
-                                  }
+                                  ...current,
+                                  universal: false,
+                                  programmes: getProgrammeListValue(
+                                    majors,
+                                    academicProgrammes,
+                                  ),
+                                }
                                 : current,
                             )
                           }
@@ -7857,12 +7462,12 @@ function AdminPortal({
                                 setCourseEdit((current) =>
                                   current
                                     ? {
-                                        ...current,
-                                        groupLecturers: {
-                                          ...current.groupLecturers,
-                                          "Group A": names,
-                                        },
-                                      }
+                                      ...current,
+                                      groupLecturers: {
+                                        ...current.groupLecturers,
+                                        "Group A": names,
+                                      },
+                                    }
                                     : current,
                                 )
                               }
@@ -7877,12 +7482,12 @@ function AdminPortal({
                                 setCourseEdit((current) =>
                                   current
                                     ? {
-                                        ...current,
-                                        groupLecturers: {
-                                          ...current.groupLecturers,
-                                          "Group B": names,
-                                        },
-                                      }
+                                      ...current,
+                                      groupLecturers: {
+                                        ...current.groupLecturers,
+                                        "Group B": names,
+                                      },
+                                    }
                                     : current,
                                 )
                               }
@@ -8071,10 +7676,10 @@ function TeacherPortal({
     () =>
       matchedFaculty
         ? events.filter(
-            (ev) =>
-              ev.semester === activeTeacherSemester &&
-              eventIncludesLecturer(ev, matchedFaculty.name),
-          )
+          (ev) =>
+            ev.semester === activeTeacherSemester &&
+            eventIncludesLecturer(ev, matchedFaculty.name),
+        )
         : [],
     [events, matchedFaculty, activeTeacherSemester],
   );
@@ -8167,7 +7772,7 @@ function TeacherPortal({
     prevIndexRef.current = nextIndex >= 0 ? nextIndex : prevIndexRef.current;
     try {
       sessionStorage.setItem("ac_active_tab_Teacher", label);
-    } catch {}
+    } catch { }
     setActiveTab(label);
     window.scrollTo({ top: 0, left: 0, behavior: "smooth" });
     document.documentElement.scrollTo({ top: 0, left: 0, behavior: "smooth" });
@@ -8177,7 +7782,7 @@ function TeacherPortal({
   useEffect(() => {
     try {
       sessionStorage.setItem("ac_active_tab_Teacher", activeTab);
-    } catch {}
+    } catch { }
     const idx = teacherNav.findIndex(([l]) => l === activeTab);
     if (idx >= 0) {
       prevIndexRef.current = idx;
@@ -8240,12 +7845,12 @@ function TeacherPortal({
         prev.map((event) =>
           event.id === teacherTargetEvent.id
             ? {
-                ...event,
-                day: teacherNewDay,
-                start: teacherNewSlot,
-                room: teacherOnlineMeeting ? event.room : teacherNewRoom,
-                onlineMeeting: teacherOnlineMeeting,
-              }
+              ...event,
+              day: teacherNewDay,
+              start: teacherNewSlot,
+              room: teacherOnlineMeeting ? event.room : teacherNewRoom,
+              onlineMeeting: teacherOnlineMeeting,
+            }
             : event,
         ),
       )
@@ -8274,13 +7879,13 @@ function TeacherPortal({
         f.id === currentFaculty.id
           ? f.confirmed
             ? {
-                ...f,
-                confirmed: false,
-                confirmedAt: null,
-                adminApproved: false,
-                adminApprovedAt: null,
-                approvalStatus: "Awaiting lecturer confirmation",
-              }
+              ...f,
+              confirmed: false,
+              confirmedAt: null,
+              adminApproved: false,
+              adminApprovedAt: null,
+              approvalStatus: "Awaiting lecturer confirmation",
+            }
             : markLecturerConfirmed(f, teacherEmail, now)
           : f,
       ),
@@ -8322,7 +7927,7 @@ function TeacherPortal({
           other.day === event.day &&
           other.room === event.room &&
           Math.max(other.start, event.start) <
-            Math.min(other.start + (other.span || 1), event.start + (event.span || 1)),
+          Math.min(other.start + (other.span || 1), event.start + (event.span || 1)),
       );
       if (roomConflict) {
         showAppNotification(
@@ -8425,7 +8030,7 @@ function TeacherPortal({
                         ? `✓ Confirmed — awaiting Admin review & approval`
                         : currentFaculty.approvalStatus === "Revision requested"
                           ? "Revision requested — update your timetable review"
-                        : `Please review and confirm your ${safeTeacherSemester} schedule`}
+                          : `Please review and confirm your ${safeTeacherSemester} schedule`}
                 </h3>
                 <p style={{ margin: "2px 0 0", fontSize: "12px", color: "#666" }}>
                   {!matchedFaculty
@@ -8436,7 +8041,7 @@ function TeacherPortal({
                         ? `Signed off on ${currentFaculty.confirmedAt}. Visible to Admin for final approval.`
                         : currentFaculty.approvalStatus === "Revision requested"
                           ? "Your revision request is visible to the Admin."
-                        : "Confirming locks your schedule and sends it to the Admin for review and approval."}
+                          : "Confirming locks your schedule and sends it to the Admin for review and approval."}
                 </p>
               </div>
               {matchedFaculty && (
@@ -8540,11 +8145,40 @@ function TeacherPortal({
                   <TimetablePdfButton
                     targetRef={timetableRef}
                     filename="academic-city-teaching-timetable.pdf"
+                    pdfData={{
+                      title: `Academic City University · ${lecturerDisplayName} (${currentFaculty.department})`,
+                      subtitle: `${safeTeacherSemester} · ${academicYear} Academic Year`,
+                      events: teacherEvents,
+                      timeSlots,
+                      includeSaturday:
+                        currentFaculty.saturdayOptIn === true ||
+                        teacherEvents.some((event) => event.day === 5),
+                    }}
                   />
                   <TimetablePngButton
                     targetRef={timetableRef}
                     filename="academic-city-teaching-timetable.png"
                   />
+                  <button
+                    type="button"
+                    className="timetable-print-btn"
+                    onClick={() =>
+                      triggerGoogleCalendarSync(
+                        "teacher-timetable.ics",
+                        teacherEvents,
+                        {
+                          calendarName: `ACity Teaching · ${lecturerDisplayName}`,
+                          semesterStartDate,
+                          semesterEndDate,
+                          teachingWeeks,
+                        },
+                        "No classes scheduled yet to sync to Google Calendar.",
+                      )
+                    }
+                    title="Export your teaching timetable for Google Calendar"
+                  >
+                    <Icon name="calendar-03" /> Google Calendar
+                  </button>
                 </div>
               }
             />
@@ -8555,7 +8189,9 @@ function TeacherPortal({
                   <strong>
                     Academic City University · {lecturerDisplayName} ({currentFaculty.department})
                   </strong>
-                  <span>{safeTeacherSemester} · 2025/2026 Academic Year</span>
+                  <span>
+                    {safeTeacherSemester} · {academicYear} Academic Year
+                  </span>
                 </div>
                 <button
                   style={{
@@ -8719,10 +8355,10 @@ function TeacherPortal({
                             value={
                               isTeacherRescheduleSelectionAvailable
                                 ? getScheduleSuggestionKey({
-                                    day: teacherNewDay,
-                                    slot: teacherNewSlot,
-                                    roomCode: teacherNewRoom,
-                                  })
+                                  day: teacherNewDay,
+                                  slot: teacherNewSlot,
+                                  roomCode: teacherNewRoom,
+                                })
                                 : ""
                             }
                             onChange={(e) => {
@@ -8744,10 +8380,10 @@ function TeacherPortal({
                                 {teacherOnlineMeeting
                                   ? `${weekDays6[suggestion.day]} · ${getScheduleSuggestionTimeLabel(suggestion, teacherTargetEvent?.span || 1)}`
                                   : getScheduleSuggestionLabel(
-                                      suggestion,
-                                      rooms,
-                                      teacherTargetEvent?.span || 1,
-                                    )}
+                                    suggestion,
+                                    rooms,
+                                    teacherTargetEvent?.span || 1,
+                                  )}
                               </option>
                             ))}
                           </select>
@@ -8942,23 +8578,10 @@ function TeacherPortal({
                     <strong>
                       Academic City University · {lecturerDisplayName} ({currentFaculty.department})
                     </strong>
-                    <span>{safeTeacherSemester} · 2025/2026 Academic Year</span>
+                    <span>
+                      {safeTeacherSemester} · {academicYear} Academic Year
+                    </span>
                   </div>
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    disabled={teacherEvents.length === 0}
-                    style={{
-                      fontSize: "11.5px",
-                      padding: "4px 10px",
-                      border: "1px solid #ccc",
-                      borderRadius: "4px",
-                      background: "#fff",
-                      cursor: "pointer",
-                    }}
-                  >
-                    <Icon name="calendar-add-01" /> Reschedule Class
-                  </button>
                 </div>
                 <WeeklyTimetableGrid
                   events={teacherEvents}
@@ -8990,6 +8613,15 @@ function TeacherPortal({
                   label="Download PDF"
                   iconName="download-04"
                   className="export-pdf-button"
+                  pdfData={{
+                    title: `Academic City University · ${lecturerDisplayName} (${currentFaculty.department})`,
+                    subtitle: `${safeTeacherSemester} · ${academicYear} Academic Year`,
+                    events: teacherEvents,
+                    timeSlots,
+                    includeSaturday:
+                      currentFaculty.saturdayOptIn === true ||
+                      teacherEvents.some((event) => event.day === 5),
+                  }}
                 />
               </article>
               <article>
@@ -9031,16 +8663,20 @@ function TeacherPortal({
                       semesterEndDate,
                       teachingWeeks,
                     };
-                    const ok =
-                      teacherCalendarApp === "google"
-                        ? openInGoogleCalendar("teacher-timetable.ics", teacherEvents, opts)
-                        : downloadTimetableICS("teacher-timetable.ics", teacherEvents, opts);
+                    if (teacherCalendarApp === "google") {
+                      triggerGoogleCalendarSync(
+                        "teacher-timetable.ics",
+                        teacherEvents,
+                        opts,
+                        "No classes scheduled yet to export.",
+                      );
+                      return;
+                    }
+                    const ok = downloadTimetableICS("teacher-timetable.ics", teacherEvents, opts);
                     showAppNotification(
                       !ok
                         ? "No classes scheduled yet to export."
-                        : teacherCalendarApp === "google"
-                          ? `Downloaded .ics for ${teachingWeeks} weeks — upload it in Google Calendar.`
-                          : `Downloaded teacher-timetable.ics for Apple Calendar (${teachingWeeks} weeks).`,
+                        : `Downloaded teacher-timetable.ics for Apple Calendar (${teachingWeeks} weeks).`,
                       ok ? "success" : "info",
                     );
                   }}
@@ -9163,7 +8799,7 @@ function StudentPortal({
   const safeUpcomingEvents = Array.isArray(upcomingEvents) ? upcomingEvents : [];
   const safeCurrentSemester: "Semester 1" | "Semester 2" =
     typeof currentSemester === "string" &&
-    (currentSemester === "Semester 1" || currentSemester === "Semester 2")
+      (currentSemester === "Semester 1" || currentSemester === "Semester 2")
       ? currentSemester
       : (currentSemester as unknown as { data?: string })?.data === "Semester 2"
         ? "Semester 2"
@@ -9184,7 +8820,7 @@ function StudentPortal({
       if (saved && (validMajorCodes.has(saved) || saved === "BA")) {
         return saved;
       }
-    } catch {}
+    } catch { }
     return demoAccount.major ?? "CS";
   });
   const [studentLevel, setStudentLevel] = useState<AcademicLevel>(() => {
@@ -9197,7 +8833,7 @@ function StudentPortal({
       if (saved === "100" || saved === "200" || saved === "300" || saved === "400") {
         return saved;
       }
-    } catch {}
+    } catch { }
     return demoAccount.level ?? "400";
   });
   const studentProgrammesForLevel = academicProgrammes.filter((programme) =>
@@ -9208,7 +8844,7 @@ function StudentPortal({
     try {
       localStorage.setItem("ac_student_major", studentMajor);
       localStorage.setItem("ac_student_level", studentLevel);
-    } catch {}
+    } catch { }
   }, [studentMajor, studentLevel]);
 
   useEffect(() => {
@@ -9255,12 +8891,12 @@ function StudentPortal({
   ];
   const activeTrackSchedule = activeTrack
     ? getTrackElectiveEvents(
-        activeTrack,
-        activeTrackElectiveCourses,
-        safeElectiveTracks,
-        safeEvents,
-        rooms,
-      )
+      activeTrack,
+      activeTrackElectiveCourses,
+      safeElectiveTracks,
+      safeEvents,
+      rooms,
+    )
     : { events: [], unscheduledCourseCodes: [] };
   const activeTrackElectiveEvents = activeTrackSchedule.events;
   const trackElectiveCodes = activeTrack
@@ -9294,9 +8930,9 @@ function StudentPortal({
         (course.electiveMajor
           ? course.electiveMajor === studentMajor
           : !course.programmes ||
-            majors.length === 0 ||
-            majors.includes("ALL") ||
-            majors.includes(studentMajor))
+          majors.length === 0 ||
+          majors.includes("ALL") ||
+          majors.includes(studentMajor))
       );
     })
     .map((course) => ({
@@ -9312,22 +8948,22 @@ function StudentPortal({
   const selectedElectiveCourse = selectedElectiveCourses[0];
   const studentElectiveOptions = activeTrack
     ? activeTrackElectiveCourses
-        .filter((course) =>
-          (selectedSemester === 1 ? activeTrack.semester1 : activeTrack.semester2).some(
-            (code) => normalizeCourseIdentifier(code) === normalizeCourseIdentifier(course.code),
-          ),
+      .filter((course) =>
+        (selectedSemester === 1 ? activeTrack.semester1 : activeTrack.semester2).some(
+          (code) => normalizeCourseIdentifier(code) === normalizeCourseIdentifier(course.code),
+        ),
+      )
+      .map((course) => ({
+        ...course,
+        seats: Math.max(8, 50 - course.enrollment),
+        prereqs: course.prerequisites ?? [],
+        semester: activeTrack.semester1.some(
+          (code) => normalizeCourseIdentifier(code) === normalizeCourseIdentifier(course.code),
         )
-        .map((course) => ({
-          ...course,
-          seats: Math.max(8, 50 - course.enrollment),
-          prereqs: course.prerequisites ?? [],
-          semester: activeTrack.semester1.some(
-            (code) => normalizeCourseIdentifier(code) === normalizeCourseIdentifier(course.code),
-          )
-            ? 1
-            : 2,
-        }))
-        .sort((a, b) => a.semester - b.semester)
+          ? 1
+          : 2,
+      }))
+      .sort((a, b) => a.semester - b.semester)
     : [];
   const timetableElectiveOptions = studentElectiveOptions.filter((course) => {
     if (
@@ -9384,7 +9020,7 @@ function StudentPortal({
     prevIndexRef.current = nextIndex >= 0 ? nextIndex : prevIndexRef.current;
     try {
       sessionStorage.setItem("ac_active_tab_Student", label);
-    } catch {}
+    } catch { }
     setActiveTab(label);
     window.scrollTo({ top: 0, left: 0, behavior: "smooth" });
     document.documentElement.scrollTo({ top: 0, left: 0, behavior: "smooth" });
@@ -9394,7 +9030,7 @@ function StudentPortal({
   useEffect(() => {
     try {
       sessionStorage.setItem("ac_active_tab_Student", activeTab);
-    } catch {}
+    } catch { }
     const idx = studentNav.findIndex(([l]) => l === activeTab);
     if (idx >= 0) {
       prevIndexRef.current = idx;
@@ -9408,24 +9044,24 @@ function StudentPortal({
       courses.length === 0
         ? []
         : getConflictFreeTrackCoreEvents(events, electiveTracks, rooms).filter((event) => {
-            const originalCourse = safeCourses.find((course) => eventMatchesCourse(event, course));
-            return (
-              !originalCourse ||
-              courses.some(
-                (course) =>
-                  normalizeCourseIdentifier(course.code) ===
-                  normalizeCourseIdentifier(originalCourse.code),
-              )
-            );
-          });
+          const originalCourse = safeCourses.find((course) => eventMatchesCourse(event, course));
+          return (
+            !originalCourse ||
+            courses.some(
+              (course) =>
+                normalizeCourseIdentifier(course.code) ===
+                normalizeCourseIdentifier(originalCourse.code),
+            )
+          );
+        });
     return (
       events.length === 0
         ? []
         : [
-            ...events,
-            ...(selectedSemester === 1 ? activeTrackCoreEvents : []),
-            ...activeTrackElectiveEvents,
-          ]
+          ...events,
+          ...(selectedSemester === 1 ? activeTrackCoreEvents : []),
+          ...activeTrackElectiveEvents,
+        ]
     ).filter((event) => {
       if (event.semester !== selectedSemester) return false;
       const eventMajors: (Programme | "ALL")[] =
@@ -9466,7 +9102,7 @@ function StudentPortal({
           electiveCourse !== undefined &&
           activeTimetableElective !== "core" &&
           normalizeCourseIdentifier(activeTimetableElective) ===
-            normalizeCourseIdentifier(electiveCourse.code)
+          normalizeCourseIdentifier(electiveCourse.code)
         );
       }
 
@@ -9488,7 +9124,7 @@ function StudentPortal({
         !electiveCourse ||
         (activeTimetableElective !== "core" &&
           normalizeCourseIdentifier(activeTimetableElective) ===
-            normalizeCourseIdentifier(electiveCourse.code))
+          normalizeCourseIdentifier(electiveCourse.code))
       );
     });
   }, [
@@ -9732,22 +9368,54 @@ function StudentPortal({
                   {activeTrackSchedule.unscheduledCourseCodes.some((code) =>
                     code.endsWith(`Semester ${selectedSemester}`),
                   ) && (
-                    <span className="badge-pending" role="alert">
-                      Could not schedule all sessions for{" "}
-                      {activeTrackSchedule.unscheduledCourseCodes
-                        .filter((code) => code.endsWith(`Semester ${selectedSemester}`))
-                        .join(", ")}
-                      .
-                    </span>
-                  )}
+                      <span className="badge-pending" role="alert">
+                        Could not schedule all sessions for{" "}
+                        {activeTrackSchedule.unscheduledCourseCodes
+                          .filter((code) => code.endsWith(`Semester ${selectedSemester}`))
+                          .join(", ")}
+                        .
+                      </span>
+                    )}
                   <TimetablePdfButton
                     targetRef={timetableRef}
                     filename="academic-city-student-timetable.pdf"
+                    pdfData={{
+                      title: `Academic City University · ${majorLabels[studentMajor] || studentMajor} · Level ${studentLevel}`,
+                      subtitle:
+                        hasCurrentSemesterElectives && isTrackDemo
+                          ? `${safeCurrentSemester} · ${academicYear} · Core courses + ${selectedSemesterElectives.join(", ")}`
+                          : hasCurrentSemesterElectives
+                            ? `${safeCurrentSemester} · ${academicYear} Academic Year · Core courses + ${activeTimetableElective === "core" ? "no elective" : (selectedElectiveCourse?.code ?? activeTimetableElective)}`
+                            : `${safeCurrentSemester} · ${academicYear} Academic Year · Core courses only`,
+                      events: studentEvents,
+                      timeSlots: getActiveTimeSlots(),
+                      includeSaturday: studentEvents.some((event) => event.day === 5),
+                    }}
                   />
                   <TimetablePngButton
                     targetRef={timetableRef}
                     filename="academic-city-student-timetable.png"
                   />
+                  <button
+                    type="button"
+                    className="timetable-print-btn"
+                    onClick={() =>
+                      triggerGoogleCalendarSync(
+                        `${studentMajor}-L${studentLevel}-timetable.ics`,
+                        studentEvents,
+                        {
+                          calendarName: `ACity ${studentMajor} L${studentLevel} Timetable`,
+                          semesterStartDate,
+                          semesterEndDate,
+                          teachingWeeks,
+                        },
+                        "No classes scheduled yet for this major and level.",
+                      )
+                    }
+                    title="Export timetable for Google Calendar"
+                  >
+                    <Icon name="calendar-03" /> Google Calendar
+                  </button>
                 </div>
               }
             />
@@ -9756,15 +9424,15 @@ function StudentPortal({
               <div className="timetable-toolbar">
                 <div>
                   <strong>
-                    Academic City University · Department of Informatics · Computer Science Level
-                    400
+                    Academic City University · {majorLabels[studentMajor] || studentMajor} · Level{" "}
+                    {studentLevel}
                   </strong>
                   <span>
                     {hasCurrentSemesterElectives && isTrackDemo
-                      ? `${safeCurrentSemester} · 3 core courses + ${selectedSemesterElectives.join(", ")}`
+                      ? `${safeCurrentSemester} · ${academicYear} Academic Year · Core courses + ${selectedSemesterElectives.join(", ")}`
                       : hasCurrentSemesterElectives
-                        ? `${safeCurrentSemester} · 2025/2026 Academic Year · Core courses + ${activeTimetableElective === "core" ? "no elective" : (selectedElectiveCourse?.code ?? activeTimetableElective)}`
-                        : `${safeCurrentSemester} · 2025/2026 Academic Year · Core courses only`}
+                        ? `${safeCurrentSemester} · ${academicYear} Academic Year · Core courses + ${activeTimetableElective === "core" ? "no elective" : (selectedElectiveCourse?.code ?? activeTimetableElective)}`
+                        : `${safeCurrentSemester} · ${academicYear} Academic Year · Core courses only`}
                   </span>
                 </div>
               </div>
@@ -9964,15 +9632,15 @@ function StudentPortal({
                 <div className="timetable-toolbar">
                   <div>
                     <strong>
-                      Academic City University · Department of Informatics · Computer Science Level
-                      400
+                      Academic City University · {majorLabels[studentMajor] || studentMajor} · Level{" "}
+                      {studentLevel}
                     </strong>
                     <span>
                       {hasCurrentSemesterElectives && isTrackDemo
-                        ? `${safeCurrentSemester} · 3 core courses + ${selectedSemesterElectives.join(", ")}`
+                        ? `${safeCurrentSemester} · ${academicYear} Academic Year · Core courses + ${selectedSemesterElectives.join(", ")}`
                         : hasCurrentSemesterElectives
-                          ? `${safeCurrentSemester} · 2025/2026 Academic Year · Core courses + ${activeTimetableElective === "core" ? "no elective" : (selectedElectiveCourse?.code ?? activeTimetableElective)}`
-                          : `${safeCurrentSemester} · 2025/2026 Academic Year · Core courses only`}
+                          ? `${safeCurrentSemester} · ${academicYear} Academic Year · Core courses + ${activeTimetableElective === "core" ? "no elective" : (selectedElectiveCourse?.code ?? activeTimetableElective)}`
+                          : `${safeCurrentSemester} · ${academicYear} Academic Year · Core courses only`}
                     </span>
                   </div>
                 </div>
@@ -9998,6 +9666,18 @@ function StudentPortal({
                   label="Print / Download PDF"
                   iconName="download-04"
                   className="export-pdf-button"
+                  pdfData={{
+                    title: `Academic City University · ${majorLabels[studentMajor] || studentMajor} · Level ${studentLevel}`,
+                    subtitle:
+                      hasCurrentSemesterElectives && isTrackDemo
+                        ? `${safeCurrentSemester} · ${academicYear} Academic Year · Core courses + ${selectedSemesterElectives.join(", ")}`
+                        : hasCurrentSemesterElectives
+                          ? `${safeCurrentSemester} · ${academicYear} Academic Year · Core courses + ${activeTimetableElective === "core" ? "no elective" : (selectedElectiveCourse?.code ?? activeTimetableElective)}`
+                          : `${safeCurrentSemester} · ${academicYear} Academic Year · Core courses only`,
+                    events: studentEvents,
+                    timeSlots: getActiveTimeSlots(),
+                    includeSaturday: studentEvents.some((event) => event.day === 5),
+                  }}
                 />
               </article>
               <article>
@@ -10040,16 +9720,20 @@ function StudentPortal({
                       semesterEndDate,
                       teachingWeeks,
                     };
-                    const ok =
-                      studentCalendarApp === "google"
-                        ? openInGoogleCalendar(filename, studentEvents, opts)
-                        : downloadTimetableICS(filename, studentEvents, opts);
+                    if (studentCalendarApp === "google") {
+                      triggerGoogleCalendarSync(
+                        filename,
+                        studentEvents,
+                        opts,
+                        "No classes scheduled yet for this major and level.",
+                      );
+                      return;
+                    }
+                    const ok = downloadTimetableICS(filename, studentEvents, opts);
                     showAppNotification(
                       !ok
                         ? "No classes scheduled yet for this major and level."
-                        : studentCalendarApp === "google"
-                          ? `Downloaded .ics for ${teachingWeeks} weeks — upload it in Google Calendar.`
-                          : `Downloaded ${filename} for Apple Calendar (${teachingWeeks} weeks).`,
+                        : `Downloaded ${filename} for Apple Calendar (${teachingWeeks} weeks).`,
                       ok ? "success" : "info",
                     );
                   }}
@@ -10590,11 +10274,11 @@ export default function App() {
             previous.map((member) =>
               affectedLecturers.has(member.name.trim().toLowerCase())
                 ? invalidateTimetableApproval(
-                    member,
-                    "System",
-                    now,
-                    "A timetable session changed after confirmation.",
-                  )
+                  member,
+                  "System",
+                  now,
+                  "A timetable session changed after confirmation.",
+                )
                 : member,
             ),
           );
@@ -10777,7 +10461,7 @@ export default function App() {
               ? payload.settings.electiveTracks
               : electiveTracksRef.current.length > 0
                 ? electiveTracksRef.current
-              : initialElectiveTracks;
+                : initialElectiveTracks;
           const cloudTimingTemplate = payload.settings?.timingTemplate
             ? sanitizeTimingConfig(payload.settings.timingTemplate)
             : timingTemplateRef.current;
@@ -10802,7 +10486,7 @@ export default function App() {
                 (event) =>
                   event.id === id &&
                   event.span ===
-                    cloudEventsWithCorrectDurations.find((item) => item.id === id)?.span,
+                  cloudEventsWithCorrectDurations.find((item) => item.id === id)?.span,
               ),
             ) &&
             getTimetableScheduleConflicts(repairedSchedule.events, cloudTracks).length === 0;

@@ -1,30 +1,57 @@
 import type { TimetableEvent } from "../App";
-import { getActiveTimingGrid } from "./timingTemplate";
+import { getActiveTimingGrid } from "./timingTemplate.ts";
 
 export interface CalendarExportOptions {
   calendarName: string;
   semesterStartDate: string; // YYYY-MM-DD
-  semesterEndDate: string;   // YYYY-MM-DD
+  semesterEndDate: string; // YYYY-MM-DD
   teachingWeeks: number;
 }
+
+export interface GoogleCalendarExportResult {
+  ok: boolean;
+  openedImportTab: boolean;
+}
+
+const GHANA_TIMEZONE = "Africa/Accra";
+const GOOGLE_CALENDAR_IMPORT_URL = "https://calendar.google.com/calendar/r/settings/import";
 
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
 }
 
-function parseYMD(ymd: string): Date {
-  const [y, m, d] = ymd.split("-").map((v) => parseInt(v, 10));
-  if (!y || !m || !d) return new Date();
-  return new Date(y, m - 1, d, 0, 0, 0, 0);
+function parseYMD(ymd: string): Date | null {
+  if (typeof ymd !== "string") return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd.trim());
+  if (!match) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  const parsed = new Date(y, m - 1, d, 0, 0, 0, 0);
+  if (
+    parsed.getFullYear() !== y ||
+    parsed.getMonth() !== m - 1 ||
+    parsed.getDate() !== d
+  ) {
+    return null;
+  }
+  return parsed;
+}
+
+function formatYMD(date: Date): string {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
 }
 
 function formatICSDateTime(date: Date, hour: number, minute: number): string {
   return `${date.getFullYear()}${pad2(date.getMonth() + 1)}${pad2(date.getDate())}T${pad2(hour)}${pad2(minute)}00`;
 }
 
-function formatICSUntil(ymd: string): string {
-  const d = parseYMD(ymd);
-  return `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}T235959Z`;
+function formatICSUtcStamp(date: Date): string {
+  return `${date.getUTCFullYear()}${pad2(date.getUTCMonth() + 1)}${pad2(date.getUTCDate())}T${pad2(date.getUTCHours())}${pad2(date.getUTCMinutes())}${pad2(date.getUTCSeconds())}Z`;
+}
+
+function formatICSUntil(date: Date): string {
+  return `${date.getFullYear()}${pad2(date.getMonth() + 1)}${pad2(date.getDate())}T235959Z`;
 }
 
 function escapeICS(text: string): string {
@@ -32,42 +59,59 @@ function escapeICS(text: string): string {
     .replace(/\\/g, "\\\\")
     .replace(/;/g, "\\;")
     .replace(/,/g, "\\,")
-    .replace(/\n/g, "\\n");
+    .replace(/\r?\n/g, "\\n");
 }
 
 /**
  * Given a semester start date, returns the first calendar date on or after startDate
  * that matches `eventDay` (0=Mon, 1=Tue, 2=Wed, 3=Thu, 4=Fri, 5=Sat).
  */
-function getFirstOccurrenceDate(startDateStr: string, eventDay: number): Date {
-  const base = parseYMD(startDateStr);
+function getFirstOccurrenceDate(startDate: Date, eventDay: number): Date {
   // JS getDay(): 0=Sun, 1=Mon ... 6=Sat -> convert to 0=Mon..6=Sun
-  const baseMonIdx = (base.getDay() + 6) % 7;
+  const baseMonIdx = (startDate.getDay() + 6) % 7;
   const offset = (eventDay - baseMonIdx + 7) % 7;
-  const result = new Date(base);
-  result.setDate(base.getDate() + offset);
+  const result = new Date(startDate);
+  result.setDate(startDate.getDate() + offset);
   return result;
+}
+
+function resolveSemesterDateRange(options: CalendarExportOptions): {
+  startStr: string;
+  startDate: Date;
+  endDate: Date;
+  endStr: string;
+  weeks: number;
+} {
+  const weeks = Math.max(1, Math.min(26, Number(options.teachingWeeks) || 14));
+  const parsedStart = parseYMD(options.semesterStartDate);
+  const startDate = parsedStart ?? new Date();
+  startDate.setHours(0, 0, 0, 0);
+  const startStr = formatYMD(startDate);
+
+  const computedEnd = new Date(startDate);
+  computedEnd.setDate(computedEnd.getDate() + weeks * 7 - 1);
+
+  const parsedEnd = parseYMD(options.semesterEndDate);
+  // Guard against stale semesterEndDate earlier than startDate producing an empty export.
+  const endDate =
+    parsedEnd && parsedEnd >= startDate && parsedEnd < computedEnd ? parsedEnd : computedEnd;
+
+  return {
+    startStr,
+    startDate,
+    endDate,
+    endStr: formatYMD(endDate),
+    weeks,
+  };
 }
 
 export function buildTimetableICSContent(
   events: TimetableEvent[],
   options: CalendarExportOptions,
 ): string {
-  const weeks = Math.max(1, Math.min(26, Number(options.teachingWeeks) || 14));
-  const startStr = options.semesterStartDate || new Date().toISOString().slice(0, 10);
-  const startDate = parseYMD(startStr);
-
-  // End date is the earlier of admin-set semesterEndDate or start + teachingWeeks*7 - 1 days
-  const computedEnd = new Date(startDate);
-  computedEnd.setDate(computedEnd.getDate() + weeks * 7 - 1);
-  const endDateStr = options.semesterEndDate
-    ? options.semesterEndDate
-    : `${computedEnd.getFullYear()}-${pad2(computedEnd.getMonth() + 1)}-${pad2(computedEnd.getDate())}`;
-
-  const parsedEnd = parseYMD(endDateStr);
-  const effectiveEnd = parsedEnd < computedEnd ? endDateStr : `${computedEnd.getFullYear()}-${pad2(computedEnd.getMonth() + 1)}-${pad2(computedEnd.getDate())}`;
-  const untilStr = formatICSUntil(effectiveEnd);
-  const dtStamp = formatICSDateTime(new Date(), 0, 0) + "Z";
+  const { startStr, startDate, endDate, endStr, weeks } = resolveSemesterDateRange(options);
+  const untilStr = formatICSUntil(endDate);
+  const dtStamp = formatICSUtcStamp(new Date());
 
   const lines: string[] = [
     "BEGIN:VCALENDAR",
@@ -76,36 +120,73 @@ export function buildTimetableICSContent(
     "CALSCALE:GREGORIAN",
     "METHOD:PUBLISH",
     `X-WR-CALNAME:${escapeICS(options.calendarName)}`,
+    `X-WR-TIMEZONE:${GHANA_TIMEZONE}`,
+    "BEGIN:VTIMEZONE",
+    `TZID:${GHANA_TIMEZONE}`,
+    "BEGIN:STANDARD",
+    "DTSTART:19700101T000000",
+    "TZOFFSETFROM:+0000",
+    "TZOFFSETTO:+0000",
+    "TZNAME:GMT",
+    "END:STANDARD",
+    "END:VTIMEZONE",
   ];
 
   const { startTimes, endTimes } = getActiveTimingGrid();
   const maxSlotIdx = Math.max(0, startTimes.length - 1);
 
   events.forEach((ev, idx) => {
-    const firstDate = getFirstOccurrenceDate(startStr, ev.day);
-    if (firstDate > parseYMD(effectiveEnd)) return;
+    const firstDate = getFirstOccurrenceDate(startDate, ev.day);
+    if (firstDate > endDate) return;
 
     const startSlot = Math.max(0, Math.min(maxSlotIdx, ev.start));
     const endSlot = Math.max(startSlot, Math.min(maxSlotIdx, ev.start + (ev.span || 1) - 1));
     const [sh, sm] = startTimes[startSlot] || [8, 0];
     const [eh, em] = endTimes[endSlot] || [9, 0];
+    const levelsText = (ev.levels?.length ? ev.levels : [ev.level]).join(", ");
 
     lines.push(
       "BEGIN:VEVENT",
       `UID:${escapeICS(`${ev.id || idx}-${startStr}@acity.edu.gh`)}`,
       `DTSTAMP:${dtStamp}`,
-      `DTSTART:${formatICSDateTime(firstDate, sh, sm)}`,
-      `DTEND:${formatICSDateTime(firstDate, eh, em)}`,
+      `DTSTART;TZID=${GHANA_TIMEZONE}:${formatICSDateTime(firstDate, sh, sm)}`,
+      `DTEND;TZID=${GHANA_TIMEZONE}:${formatICSDateTime(firstDate, eh, em)}`,
       `RRULE:FREQ=WEEKLY;UNTIL=${untilStr}`,
       `SUMMARY:${escapeICS(`${ev.code} — ${ev.title}`)}`,
       `LOCATION:${escapeICS(ev.onlineMeeting ? "Online Meeting" : ev.room)}`,
-      `DESCRIPTION:${escapeICS(`Lecturer: ${ev.person} | Type: ${ev.type} | Major: ${ev.major} L${(ev.levels?.length ? ev.levels : [ev.level]).join(", ")} | ${weeks} Weeks (${startStr} to ${effectiveEnd})`)}`,
+      `DESCRIPTION:${escapeICS(`Lecturer: ${ev.person} | Type: ${ev.type} | Major: ${ev.major} L${levelsText} | ${weeks} Weeks (${startStr} to ${endStr})`)}`,
       "END:VEVENT",
     );
   });
 
   lines.push("END:VCALENDAR");
   return lines.join("\r\n");
+}
+
+export function buildGoogleCalendarEventUrl(
+  event: TimetableEvent,
+  options: CalendarExportOptions,
+): string {
+  const { startDate, endDate, endStr, startStr, weeks } = resolveSemesterDateRange(options);
+  const firstDate = getFirstOccurrenceDate(startDate, event.day);
+  const { startTimes, endTimes } = getActiveTimingGrid();
+  const maxSlotIdx = Math.max(0, startTimes.length - 1);
+  const startSlot = Math.max(0, Math.min(maxSlotIdx, event.start));
+  const endSlot = Math.max(startSlot, Math.min(maxSlotIdx, event.start + (event.span || 1) - 1));
+  const [sh, sm] = startTimes[startSlot] || [8, 0];
+  const [eh, em] = endTimes[endSlot] || [9, 0];
+
+  const params = new URLSearchParams({
+    action: "TEMPLATE",
+    text: `${event.code} — ${event.title}`,
+    dates: `${formatICSDateTime(firstDate, sh, sm)}/${formatICSDateTime(firstDate, eh, em)}`,
+    ctz: GHANA_TIMEZONE,
+    recur: `RRULE:FREQ=WEEKLY;UNTIL=${formatICSUntil(endDate)}`,
+    location: event.onlineMeeting ? "Online Meeting" : event.room,
+    details: `Lecturer: ${event.person} | Type: ${event.type} | ${weeks} Weeks (${startStr} to ${endStr})`,
+  });
+
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }
 
 export function downloadTimetableICS(
@@ -120,11 +201,32 @@ export function downloadTimetableICS(
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;
+  a.rel = "noopener";
+  a.style.display = "none";
   document.body.appendChild(a);
   a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  const timer = setTimeout(() => {
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, 15_000);
+  (timer as unknown as { unref?: () => void })?.unref?.();
   return true;
+}
+
+export function exportGoogleCalendarSchedule(
+  filename: string,
+  events: TimetableEvent[],
+  options: CalendarExportOptions,
+): GoogleCalendarExportResult {
+  if (events.length === 0) {
+    return { ok: false, openedImportTab: false };
+  }
+  const downloaded = downloadTimetableICS(filename, events, options);
+  if (!downloaded) {
+    return { ok: false, openedImportTab: false };
+  }
+  const popup = window.open(GOOGLE_CALENDAR_IMPORT_URL, "_blank", "noopener,noreferrer");
+  return { ok: true, openedImportTab: popup !== null };
 }
 
 export function openInGoogleCalendar(
@@ -132,9 +234,5 @@ export function openInGoogleCalendar(
   events: TimetableEvent[],
   options: CalendarExportOptions,
 ): boolean {
-  const downloaded = downloadTimetableICS(filename, events, options);
-  if (!downloaded) return false;
-  // Open Google Calendar's official ICS import page so all weekly classes for the configured weeks & dates load in 1 step
-  window.open("https://calendar.google.com/calendar/r/settings/import", "_blank", "noopener,noreferrer");
-  return true;
+  return exportGoogleCalendarSchedule(filename, events, options).ok;
 }

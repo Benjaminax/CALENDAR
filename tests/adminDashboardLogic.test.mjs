@@ -28,6 +28,7 @@ import {
   markLecturerConfirmed,
   requestTimetableRevision,
 } from "../src/lib/approvalWorkflow.ts";
+import { sortFacultyForAdminReview } from "../src/lib/adminOverview.ts";
 import { DEFAULT_ACADEMIC_PROGRAMME_RECORDS } from "../src/lib/academicProgrammes.ts";
 
 const timingGrid = {
@@ -466,4 +467,27 @@ test("empty schedules have no affected sessions and full health", () => {
     conflictFreeSessionCount: 0,
     healthPercentage: 100,
   });
+});
+
+test("admin overview prioritizes confirmed lecturers awaiting approval ahead of pending and approved", () => {
+  const sorted = sortFacultyForAdminReview([
+    { name: "Dr. Approved", confirmed: true, adminApproved: true },
+    { name: "Dr. Pending B", confirmed: false },
+    { name: "Dr. Pending A", confirmed: false },
+    { name: "Dr. Revision", confirmed: false, approvalStatus: "Revision requested" },
+    { name: "Dr. Confirmed Z", confirmed: true, adminApproved: false },
+    { name: "Dr. Confirmed A", confirmed: true, adminApproved: false },
+  ]);
+
+  assert.deepEqual(
+    sorted.map((member) => member.name),
+    [
+      "Dr. Confirmed A",
+      "Dr. Confirmed Z",
+      "Dr. Revision",
+      "Dr. Pending A",
+      "Dr. Pending B",
+      "Dr. Approved",
+    ],
+  );
 });
