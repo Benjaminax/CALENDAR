@@ -1,0 +1,14 @@
+{
+  "status": "SIMULATED - NOT REAL REGISTRY APPROVAL",
+  "approvalId": "SIM-REG-2026-001",
+  "reviewerRole": "Registry/Academic Planning representative",
+  "date": "2026-12-13",
+  "decision": "Conditional approval for demonstration",
+  "conditions": [
+    "Use synthetic timetable data.",
+    "Display the active academic year and last-updated timestamp.",
+    "Do not present the prototype as an official university timetable.",
+    "Correct stale calendar export dates before institutional use."
+  ],
+  "signature": "Simulated reviewer acknowledgement"
+}

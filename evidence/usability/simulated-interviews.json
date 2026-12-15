@@ -1,0 +1,68 @@
+{
+  "status": "SIMULATED - NOT REAL PARTICIPANT DATA",
+  "participants": [
+    {
+      "id": "P01",
+      "role": "Student",
+      "device": "Phone",
+      "workflow": "Find next class and room",
+      "finding": "The participant normally checks a WhatsApp group and then asks a class representative to confirm the room.",
+      "quote": "I want one place that tells me the class, room and whether the information has changed."
+    },
+    {
+      "id": "P02",
+      "role": "Student",
+      "device": "Laptop",
+      "workflow": "Find exam date and venue",
+      "finding": "Exam information was difficult to trust when it appeared in several documents with different dates.",
+      "quote": "The important thing is knowing which version is current."
+    },
+    {
+      "id": "P03",
+      "role": "Lecturer",
+      "device": "Laptop",
+      "workflow": "Find teaching session",
+      "finding": "The participant receives changes by email and departmental messages but has to check several sources.",
+      "quote": "A clear updated timestamp would reduce repeated questions."
+    },
+    {
+      "id": "P04",
+      "role": "Registry staff",
+      "device": "Laptop",
+      "workflow": "Publish schedule changes",
+      "finding": "The participant maintains spreadsheet copies and manually checks for conflicting versions.",
+      "quote": "The system should prevent old copies from looking equally official."
+    },
+    {
+      "id": "P05",
+      "role": "Student",
+      "device": "Phone",
+      "workflow": "Check semester events",
+      "finding": "The participant missed an event because it was not included in the timetable PDF.",
+      "quote": "I need the timetable and academic calendar to work together."
+    },
+    {
+      "id": "P06",
+      "role": "Lecturer",
+      "device": "Tablet",
+      "workflow": "Confirm timetable",
+      "finding": "The participant wanted a clear confirmation step but also a way to request revisions.",
+      "quote": "Confirmation should be visible, but it should not hide a change request."
+    },
+    {
+      "id": "P07",
+      "role": "Student",
+      "device": "Phone",
+      "workflow": "Export timetable",
+      "finding": "The participant wanted a simple calendar export but was concerned about old semester dates.",
+      "quote": "I would not add it to my calendar until I know the dates are for this semester."
+    }
+  ],
+  "themes": [
+    "A single authoritative schedule is preferred.",
+    "Currentness information is important.",
+    "Mobile access and large controls are expected.",
+    "Changes and conflicts should be explicit.",
+    "Exports should use the active semester."
+  ]
+}

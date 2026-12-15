@@ -1,0 +1,30 @@
+{
+  "status": "SIMULATED - NOT REAL PARTICIPANT DATA",
+  "participants": 7,
+  "roles": {
+    "students": 4,
+    "lecturers": 2,
+    "registryStaff": 1
+  },
+  "tasks": {
+    "T1": { "pass": 6, "partial": 1, "fail": 0, "baselinePercent": 86 },
+    "T2": { "pass": 6, "partial": 1, "fail": 0, "baselinePercent": 86 },
+    "T3": { "pass": 5, "partial": 2, "fail": 0, "baselinePercent": 71 },
+    "T4": { "pass": 4, "partial": 2, "fail": 1, "baselinePercent": 57 },
+    "T5": { "pass": 2, "partial": 3, "fail": 2, "baselinePercent": 29 },
+    "T6": { "pass": 2, "partial": 3, "fail": 2, "baselinePercent": 29 }
+  },
+  "retest": {
+    "method": "Same task prompts, reused participants, no facilitator hints",
+    "T1": { "participants": ["P01", "P02", "P05"], "pass": 3, "partial": 0, "fail": 0 },
+    "T5": { "participants": ["P01", "P02", "P05", "P07"], "pass": 4, "partial": 0, "fail": 0 },
+    "T6": { "participants": ["P01", "P02", "P05", "P07"], "pass": 4, "partial": 0, "fail": 0 }
+  },
+  "limitations": [
+    "No administrator task was tested.",
+    "The retest reused participants and may contain learning effects.",
+    "T4 was not addressed by the two improvements.",
+    "No time-on-task or satisfaction scale was recorded.",
+    "The data is simulated and must not be used as real research evidence."
+  ]
+}

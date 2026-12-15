@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760">
+  <rect width="1200" height="760" fill="#f8fafc"/>
+  <text x="600" y="55" text-anchor="middle" font-family="Arial" font-size="28" font-weight="700">Administrator: Add a Calendar Event (Simulated)</text>
+  <g fill="#fff" stroke="#0f172a" stroke-width="2">
+    <rect x="40" y="130" width="180" height="90" rx="12"/><rect x="270" y="130" width="180" height="90" rx="12"/>
+    <rect x="500" y="130" width="180" height="90" rx="12"/><rect x="730" y="130" width="180" height="90" rx="12"/>
+    <rect x="960" y="130" width="180" height="90" rx="12"/><rect x="500" y="330" width="180" height="90" rx="12"/>
+    <rect x="500" y="530" width="180" height="90" rx="12"/>
+  </g>
+  <g font-family="Arial" font-size="18" text-anchor="middle" fill="#0f172a">
+    <text x="130" y="170">Choose</text><text x="130" y="195">Admin</text>
+    <text x="360" y="170">Open</text><text x="360" y="195">Itinerary</text>
+    <text x="590" y="170">Enter event</text><text x="590" y="195">details</text>
+    <text x="820" y="170">Validate</text><text x="820" y="195">date/audience</text>
+    <text x="1050" y="170">Save</text><text x="1050" y="195">event</text>
+    <text x="590" y="370">Event saved?</text><text x="590" y="395">Check revision</text>
+    <text x="590" y="570">Show in</text><text x="590" y="595">calendar view</text>
+  </g>
+  <g stroke="#2563eb" stroke-width="3" fill="none" marker-end="url(#a)">
+    <path d="M220 175H270"/><path d="M450 175H500"/><path d="M680 175H730"/><path d="M910 175H960"/>
+    <path d="M1050 220V375H680"/><path d="M590 420V530"/>
+  </g>
+  <defs><marker id="a" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0 0L9 3L0 6Z" fill="#2563eb"/></marker></defs>
+  <text x="600" y="690" text-anchor="middle" font-family="Arial" font-size="16" fill="#475569">If validation fails, return to event details with an explicit recovery message.</text>
+</svg>

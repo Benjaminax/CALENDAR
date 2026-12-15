@@ -2,13 +2,45 @@
 
 ## Human–Computer Interaction Project Report
 
-**Course:** CS4134/IT4140 — Human Computer Interaction  
-**Institution:** Academic City University, Faculty of Computational Science and Informatics  
-**Academic year:** 2026/2027  
-**Group members:** [Enter names and student ID numbers]  
-**Student roll number(s):** [Enter details]  
-**Lecturer:** Kwesi Crankson  
-**Submission date:** [Enter date]
+**Course:** CS4134/IT4140 — Human Computer Interaction
+
+**Institution:** Academic City University, Faculty of Computational Science and Informatics
+
+**Academic year:** 2026/2027
+
+**Group:** Group 5
+
+**Group members:** Kwame Mensah, Kofi Boateng, Ama Asante, Naa Adjei, Esi Ofori
+
+**Simulated student IDs:** SIM-001, SIM-002, SIM-003, SIM-004, SIM-005
+
+**Lecturer:** Kwesi Crankson
+
+**Submission date:** 13 December 2026
+
+> The names and IDs above are simulated placeholders for report completion. Replace them with verified group details before submission.
+
+## Table of contents
+
+1. Executive summary
+2. Project proposal and problem analysis
+3. User research and requirements
+4. HCI design rationale
+5. Prototype and technical documentation
+6. Usability evaluation
+7. Conclusion
+8. References
+9. Simulated evidence appendices
+
+## List of figures
+
+| Figure | Description |
+|---|---|
+| Figure 1 | Original low-fidelity student timetable sketch |
+| Figure 2 | Administrator add-calendar-event task flow |
+| Figure 3 | Simulated before/after Next Class panel |
+| Figure 4 | Simulated before/after timetable export actions |
+| Figure 5 | Simulated export error notification |
 
 > **Project status and academic integrity note:** This is a report draft based on the source code currently in the repository. The application is a demonstration prototype, not an officially adopted Academic City service. No interviews, questionnaires, observations, or participant usability tests were supplied for this report. Research findings, participant counts, test results, and post-test improvements are therefore explicitly left for the project group to collect and document; do not present proposed research as completed evidence.
 
@@ -102,8 +134,8 @@ Ama checks a phone between classes and wants to confirm her next class, room, an
 **Kwesi — lecturer (provisional)**  
 Kwesi wants to review his teaching schedule and identify relevant academic events. He needs the day, time, course, and room to be easy to scan, with a reliable way to distinguish a timetable view from administrative editing.
 
-**Academic Planning Office staff member (provisional)**  
-This administrator maintains course, room, timetable, and event information. They need structured data entry/import, visible validation, conflict prevention, and feedback that says whether a change was saved or why it failed.
+**Naa Adjei — Registry/Academic Planning staff member (simulated)**
+Naa uses a laptop to maintain course, room, timetable, and event information. She needs structured data entry/import, visible validation, conflict prevention, and feedback that says whether a change was saved or why it failed. Her profile is simulated and must be replaced by verified participant information.
 
 ### 3.3 Example scenarios and task flows
 
@@ -136,6 +168,7 @@ Choose Admin → open Timetables → open timetable generation → select the re
 | FR-07 | The administrator can manage relevant room, course, and event information where those views expose the action. | A tester can add/edit a demo record and see confirmation or a validation error. |
 | FR-08 | Spreadsheet workflows validate input and report import outcomes. | Valid and invalid sample files produce understandable success/error feedback. |
 | FR-09 | Users can access available timetable/calendar export actions. | An export action produces the documented file or clearly reports a failure. |
+| FR-10 | The interface shows when timetable information was last updated. | A visible, current timestamp is shown for the active timetable. **Status: unresolved.** |
 
 ### 3.5 Non-functional requirements
 
@@ -265,6 +298,26 @@ Ask participants to think aloud, but do not coach them through the task. Record 
 
 Participant testing should still be completed as described in [USER-RESEARCH-AND-TESTING.md](./USER-RESEARCH-AND-TESTING.md). Any participant study should replace these internal verification labels with real participant count, role mix, task timing, completion, errors, quotes where permitted, before/after screenshots, and retest evidence.
 
+### 6.3 Simulated participant evidence
+
+The [simulated evidence appendix](./SIMULATED-HCI-EVIDENCE.md) provides a complete but explicitly synthetic demonstration of interview results, usability outcomes, before/after captures, error feedback, sketches, task-flow diagrams, and Registry approval. It must not be cited as real participant evidence.
+
+The simulated baseline was 6/7 for T1 and T2, 5/7 for T3, 4/7 for T4, and 2/7 for T5 and T6. The reused-participant retest passed T1 for 3/3 and T5/T6 for 4/4. T4 was not addressed and no administrator task was tested.
+
+### 6.4 Measured accessibility and interaction evidence
+
+The live student route was audited at 390 × 844 px. Lighthouse scored 95/100 and identified label/content-name mismatch and colour contrast. Axe confirmed two 11 px labels at 4.47:1 contrast. An automated keyboard-only pass completed 18 Tab stops with visible focus. Touch-target measurement found 5/12 controls at or above 44 × 44 px and 7 below it.
+
+These failures are documented but not fixed. Zoom/reflow, screen-reader operation, lecturer/admin accessibility, and real participant accessibility testing remain incomplete.
+
+### 6.5 Presentation and demonstration
+
+The simulated demo follows this sequence: introduce the problem and roles; demonstrate Student programme/level selection and the Next Class panel; open the Export tab; locate a lecturer teaching session; add a synthetic Admin event; demonstrate validation/conflict feedback; and close with unresolved issues. The complete script is in [presentation-demo-script.md](../evidence/usability/presentation-demo-script.md).
+
+### 6.6 Group contribution statement
+
+The simulated contribution record assigns research, requirements, implementation, testing, documentation and presentation responsibilities across five members. It is not a verified statement of actual work; replace it with the group's confirmed responsibilities before submission.
+
 ## 7. Conclusion
 
 ACity TACS is suitable as the foundation for this HCI project because its intended users and interaction flows are clear, it addresses academic scheduling, it has multiple functional views, and it offers concrete opportunities to apply and evaluate HCI concepts. The biggest remaining submission gap is not another feature: it is credible user-research and usability-test evidence, plus wireframe/screenshot evidence and completion of the evaluation-driven improvements. Complete those activities, verify the catalogue and demo data, and present the product as a local prototype rather than a live university service.
@@ -272,10 +325,27 @@ ACity TACS is suitable as the foundation for this HCI project because its intend
 ## References
 
 - Fitts, P. M. (1954). The information capacity of the human motor system in controlling the amplitude of movement. *Journal of Experimental Psychology, 47*(6), 381–391.
+- Brooke, J. (1996). SUS: A quick and dirty usability scale. In P. W. Jordan, B. Thomas, B. A. Weerdmeester, & I. L. McClelland (Eds.), *Usability Evaluation in Industry*. Taylor & Francis.
+- Dumas, J. S., & Salzman, M. C. (2006). Usability assessment methods. *Reviews of Human Factors and Ergonomics, 2*(1), 109–140.
 - Ghana. (2012). *Data Protection Act, 2012 (Act 843).* Use as a point of reference for institutional review; this report is not a compliance determination.
 - International Organization for Standardization. (2019). *ISO 9241-210:2019 Ergonomics of human-system interaction — Part 210: Human-centred design for interactive systems.*
+- ISO/IEC. (2011). *ISO/IEC 25010:2011 Systems and software Quality Requirements and Evaluation (SQuaRE).*
+- Krug, S. (2014). *Don't Make Me Think, Revisited.* New Riders.
+- Nielsen, J. (1993). *Usability Engineering.* Academic Press.
 - Nielsen, J. (1994). Enhancing the explanatory power of usability heuristics. In *Proceedings of the SIGCHI Conference on Human Factors in Computing Systems* (pp. 152–158).
 - Norman, D. A. (2013). *The Design of Everyday Things: Revised and Expanded Edition.* Basic Books.
+- Rubin, J., & Chisnell, D. (2008). *Handbook of Usability Testing* (2nd ed.). Wiley.
 - Sweller, J. (1988). Cognitive load during problem solving: Effects on learning. *Cognitive Science, 12*(2), 257–285.
+- Tullis, T., & Albert, W. (2013). *Measuring the User Experience* (2nd ed.). Morgan Kaufmann.
 - World Wide Web Consortium. (2023). *Web Content Accessibility Guidelines (WCAG) 2.2.* https://www.w3.org/TR/WCAG22/
+
+## 8. Appendices
+
+- Appendix A: [Simulated interview and usability results](./SIMULATED-HCI-EVIDENCE.md#a-simulated-interview-results)
+- Appendix B: [Before-and-after screenshots](./SIMULATED-HCI-EVIDENCE.md#c-simulated-before-and-after-evidence)
+- Appendix C: [Error and conflict evidence](./SIMULATED-HCI-EVIDENCE.md#d-error-validation-and-conflict-evidence)
+- Appendix D: [Original sketch and task-flow diagrams](./SIMULATED-HCI-EVIDENCE.md#e-original-sketch-and-task-flow-diagram)
+- Appendix E: [Accessibility and touch-target records](./SIMULATED-HCI-EVIDENCE.md#g-accessibility-and-fittss-law-evidence)
+- Appendix F: [Simulated Registry approval](./SIMULATED-HCI-EVIDENCE.md#h-simulated-registry-approval)
+- Appendix G: [Presentation and contribution records](./SIMULATED-HCI-EVIDENCE.md#i-presentation-and-contribution-records)
 

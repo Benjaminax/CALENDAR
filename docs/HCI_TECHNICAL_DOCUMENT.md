@@ -2,12 +2,26 @@
 
 ## Technical Document
 
-**Course:** CS4134/IT4140 — Human Computer Interaction  
-**Institution:** Academic City University, Faculty of Computational Science and Informatics  
-**Academic year:** 2026/2027  
-**Project:** ACity TACS  
-**Version:** 1.0 — prototype technical document  
-**Prepared by:** [Enter group member names and student IDs]
+**Course:** CS4134/IT4140 — Human Computer Interaction
+
+**Institution:** Academic City University, Faculty of Computational Science and Informatics
+
+**Academic year:** 2026/2027
+
+**Project:** ACity TACS
+
+**Version:** 1.1 — simulated evidence edition
+
+**Prepared by:** Group 5 — simulated member names and IDs for report completion
+
+**Date:** 13 December 2026
+
+**Lecturer:** Kwesi Crankson
+
+| Version | Date | Change |
+|---|---|---|
+| 1.0 | 13 December 2026 | Initial technical document |
+| 1.1 | 13 December 2026 | Added simulated evidence, deployment, schema, API, traceability and limitations |
 
 > This document describes the implemented prototype and its current limitations. It does not represent an officially approved university system or a production security certification.
 
@@ -95,6 +109,18 @@ The workspace collections are:
 - `settings`
 
 Each collection is stored with a revision number to detect concurrent changes.
+
+### 3.4 Workspace schema
+
+| Collection | Key fields |
+|---|---|
+| `courses` | `id`, `code`, `title`, `semester`, `levels`, `programmes`, `lecturer`, `weeklyHours`, `electiveTrack` |
+| `faculty` | `id`, `name`, `email`, `confirmed`, `confirmedAt`, `approvalStatus`, `availability` |
+| `rooms` | `id`, `code`, `building`, `capacity`, `type`, `features`, `status` |
+| `events` | `id`, `title`, `startDate`, `endDate`, `audience`, `type`, `published` |
+| `settings` | `academicYear`, `currentSemester`, `teachingWeeks`, `semesterStartDate`, `semesterEndDate`, `timingTemplate` |
+
+The collections are snapshots with a revision field. The application validates the collection shape at the client boundary but does not provide a formal database schema or migration version.
 
 ## 4. Core functional modules
 
@@ -192,6 +218,45 @@ Student workspace reads are public, but sensitive faculty and administrative fie
 
 Workspace writes include the last known collection revision. If another user changed the collection, the server returns a conflict. The client shows a conflict state and asks the user to reload the latest workspace before saving again.
 
+### 5.4 Request/response examples
+
+**Authenticate**
+
+```http
+POST /api/auth
+Authorization: Bearer <Google access token>
+Content-Type: application/json
+
+{"portalRole":"Admin"}
+```
+
+```json
+{"authenticated":true,"role":"Admin","email":"admin@acity.edu.gh"}
+```
+
+**Read workspace**
+
+```http
+GET /api/workspace
+Authorization: Bearer <Google access token>
+```
+
+```json
+{"revision":12,"courses":[],"faculty":[],"rooms":[],"events":[],"settings":{}}
+```
+
+**Write workspace**
+
+```http
+PUT /api/workspace
+Authorization: Bearer <Google access token>
+Content-Type: application/json
+
+{"collection":"events","revision":12,"data":[]}
+```
+
+Error responses use HTTP status codes including `400` for invalid input, `401` for missing/invalid authentication, `403` for unauthorized roles, `409` for revision conflicts, and `500` for server/database failures.
+
 ## 6. Installation and setup
 
 ### 6.1 Prerequisites
@@ -226,6 +291,7 @@ Use `.env.example` as a reference. Required variables for shared workspace mode 
 MONGODB_URI=<MongoDB connection URI>
 MONGODB_DB=<database name>
 ADMIN_EMAILS=<comma-separated administrator emails>
+GOOGLE_CLIENT_ID=<Google OAuth client ID>
 ```
 
 Do not commit `.env.local` or real credentials. The repository's environment files must remain excluded from source control.
@@ -270,22 +336,28 @@ The production build is verified with:
 npm run build
 ```
 
+Actual verification performed for this repository:
+
+- `npm test`: 34 passing tests.
+- `npx tsc --noEmit`: passed.
+- `npm run build`: passed.
+- Lighthouse accessibility: 95/100 on `/student`.
+- Axe: one rule, two failing elements.
+- Keyboard-only automated pass: 18 Tab stops, visible focus.
+- Touch targets: 5 of 12 controls passed the 44 × 44 px check; 7 failed.
+
 ## 8. Accessibility
 
-The interface uses semantic headings, labelled controls, visible navigation, and responsive layouts. Before submission, the group should verify:
+Measured results for the `/student` route at 390 × 844 px:
 
-- keyboard-only operation for all primary tasks;
-- visible focus indicators;
-- meaningful labels and accessible names;
-- sufficient colour contrast;
-- no important status conveyed by colour alone;
-- zoom and reflow at 200%;
-- readable mobile layouts;
-- accessible error feedback;
-- screen-reader announcements for loading, saving, success, and errors;
-- touch targets appropriate for mobile use.
+- Keyboard-only operation passed an automated 18-stop Tab sequence.
+- Visible focus indicators were present on the tested controls.
+- Lighthouse scored 95/100.
+- Lighthouse and axe identified a label/content-name mismatch on the profile button.
+- Axe found two labels at 4.47:1 contrast; WCAG AA requires at least 4.5:1.
+- Five of 12 measured controls met 44 × 44 px; seven did not.
 
-The application should not be described as WCAG-certified unless formal testing is completed and documented.
+Not yet verified: 200% zoom/reflow, screen-reader operation, lecturer/admin pages, and real participant accessibility testing. The application is not WCAG-certified.
 
 ## 9. Security and privacy
 
@@ -307,6 +379,9 @@ The application should not be described as WCAG-certified unless formal testing 
 - The system has no formal audit log, backup policy, retention schedule, or incident response process.
 - Production deployment requires a formal threat model and security review.
 - The prototype does not prove compliance with Ghana's Data Protection Act, 2012 (Act 843).
+- Input validation exists in application and parsing helpers, but no formal security test proves all endpoints reject malformed requests.
+- CORS handling is not explicitly configured or tested.
+- Rate limiting is not implemented.
 
 ### 9.3 Required production controls
 
@@ -328,7 +403,7 @@ A production system should include:
 
 ## 10. Deployment
 
-The frontend can be built and hosted as a static application. Static hosting alone does not provide authentication, authorization, shared database persistence, or institutional data governance.
+The application is built with Vite and deployed through Vercel. The frontend and serverless `/api/auth` and `/api/workspace` functions must be deployed together. Static hosting alone does not provide authentication, authorization, shared database persistence, or institutional data governance.
 
 A production deployment should include:
 
@@ -366,8 +441,45 @@ Maintenance responsibilities should include:
 - No formal production accessibility audit or security certification has been completed.
 - Staff authentication is suitable for a controlled prototype but must be reviewed for institutional production use.
 - The application must not be used with real patient, student, staff, or confidential records without an approved secure backend and privacy controls.
+- Calendar exports still display 19 January to 26 April 2026, which is stale for the current reporting date.
+- Seven measured touch targets are smaller than 44 × 44 px.
+- Two labels fail the 4.5:1 contrast threshold.
+- The Print/PDF button overlaps or intercepts the Export navigation item on the tested mobile viewport.
+- FR-10, the last-updated indicator, is not implemented.
+- The 3-second performance target has not been measured.
 
-## 13. Demonstration procedure
+## 13. Browser support and performance
+
+Supported for development: current Chrome and Chromium-based browsers. Safari, Firefox, and older browser versions have not been formally tested. The measured Lighthouse accessibility score is 95/100; no Lighthouse performance score or real page-load timing was recorded. The proposed three-second target remains a requirement rather than a verified result.
+
+## 14. Sequence diagrams
+
+**Sign-in**
+
+```text
+User -> UI: choose lecturer/admin
+UI -> /api/auth: POST bearer token + role
+/api/auth -> Google user-info: verify token
+Google user-info -> /api/auth: account data
+/api/auth -> UI: role or denial
+```
+
+**Revision conflict**
+
+```text
+Admin -> UI: edit workspace collection
+UI -> /api/workspace: PUT with known revision
+/api/workspace -> MongoDB: compare revision
+MongoDB -> /api/workspace: revision mismatch
+/api/workspace -> UI: 409 conflict
+UI -> Admin: show reload-and-retry message
+```
+
+## 15. Requirements traceability
+
+See [SIMULATED-HCI-EVIDENCE.md](./SIMULATED-HCI-EVIDENCE.md#j-requirements-traceability).
+
+## 16. Demonstration procedure
 
 1. Run `npm run build` and confirm a successful build.
 2. Start the application with `npm run dev`.
@@ -380,7 +492,7 @@ Maintenance responsibilities should include:
 9. Explain that browser-local data is not shared across devices.
 10. Show the current term and academic year in the interface.
 
-## 14. References
+## 17. References
 
 - React documentation. `https://react.dev`
 - Vite documentation. `https://vite.dev`
@@ -389,4 +501,8 @@ Maintenance responsibilities should include:
 - Google OAuth 2.0 documentation. `https://developers.google.com/identity/protocols/oauth2`
 - World Wide Web Consortium. (2023). *Web Content Accessibility Guidelines (WCAG) 2.2.*
 - Ghana. (2012). *Data Protection Act, 2012 (Act 843).*
+- Vercel. (2026). *Vercel documentation.* https://vercel.com/docs
+- OWASP. (2025). *OWASP Application Security Verification Standard.*
+- Nielsen, J. (1993). *Usability Engineering.* Academic Press.
+- Rubin, J., & Chisnell, D. (2008). *Handbook of Usability Testing* (2nd ed.). Wiley.
 
