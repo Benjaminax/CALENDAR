@@ -103,6 +103,7 @@ import {
   type GoogleOAuth2Namespace,
 } from "./lib/googleAuth";
 import { sortFacultyForAdminReview } from "./lib/adminOverview";
+import { getAssignedLecturers, getCourseLecturerForGroup } from "./lib/lecturerAssignments";
 
 const AcademicCatalogueBrowser = React.lazy(() =>
   import("./components/AcademicCatalogueBrowser").then(({ AcademicCatalogueBrowser }) => ({
@@ -2609,9 +2610,9 @@ function NextClassRadar({
   const endTime = finalSlot >= 0 ? (timingGrid.slots[finalSlot]?.split(" - ")[1] ?? "") : "";
   const classWeekday = nextClass
     ? new Intl.DateTimeFormat(undefined, {
-      timeZone: GHANA_TIME_ZONE,
-      weekday: "long",
-    }).format(nextClass.startsAt)
+        timeZone: GHANA_TIME_ZONE,
+        weekday: "long",
+      }).format(nextClass.startsAt)
     : undefined;
   const classTime = startTime && endTime ? `${startTime} – ${endTime}` : startTime;
   const venue = event
@@ -4241,7 +4242,8 @@ function AdminPortal({
     selectedMajor === "BA" && selectedBusinessProgramme !== "all"
       ? `${selectedBusinessProgramme} Level ${selectedLevel} Timetable`
       : selectedLevel === "100"
-        ? `${selectedMajor} Level 100 Timetable · ${enabledLevel100Cohorts.length > 0 ? selectedCohort : "No Cohorts Enabled"
+        ? `${selectedMajor} Level 100 Timetable · ${
+            enabledLevel100Cohorts.length > 0 ? selectedCohort : "No Cohorts Enabled"
         }`
         : `${selectedMajor} Level ${selectedLevel} Timetable`;
   const selectedElectiveLabel = selectedAdminElectiveTrack
@@ -4456,6 +4458,22 @@ function AdminPortal({
       (assignedTrack?.semester1.some((code) => normalizeCourseIdentifier(code) === courseCode)
         ? 1
         : 2);
+    const courseEnrollmentPlan = calculateCourseEnrollmentPlan(
+      course,
+      academicProgrammes,
+      safeElectiveTracks,
+      studentPopulationRecords,
+      rooms,
+      academicYear,
+      currentSemester === "Semester 1" ? 1 : 2,
+    );
+    const groupLecturers = course.groupLecturers ?? {};
+    const hasGroupAssignments = Object.values(groupLecturers).some((names) => names?.some(Boolean));
+    const sharedLecturers = getAssignedLecturers(course).slice(0, 1);
+    const editGroupLecturers =
+      courseEnrollmentPlan.requiresSplit && !hasGroupAssignments && sharedLecturers.length > 0
+        ? { "Group A": sharedLecturers, "Group B": sharedLecturers }
+        : groupLecturers;
 
     setCourseEdit({
       course,
@@ -4471,7 +4489,7 @@ function AdminPortal({
       programmes: course.programmes ?? "",
       electiveTrack: assignedTrack?.name ?? course.electiveTrack ?? "",
       weeklyHours: course.lectureHours + course.labHours,
-      groupLecturers: course.groupLecturers ?? {},
+      groupLecturers: editGroupLecturers,
       semester: semester === 1 ? "1" : "2",
     });
   };
@@ -4483,7 +4501,9 @@ function AdminPortal({
     const title = courseEdit.title.trim();
     const facultyName = courseEdit.faculty.trim();
     if (!title || !facultyName || courseEdit.levels.length === 0) {
-      showAppNotification("Enter a course name, lecturer, and at least one academic level.", "error");
+      showAppNotification("Enter a course name, lecturer, and at least one academic level.",
+        "error",
+      );
       return;
     }
     if (!courseEdit.isCore && !courseEdit.electiveTrack.trim()) {
@@ -4491,7 +4511,9 @@ function AdminPortal({
       return;
     }
     if (!courseEdit.universal && getCourseMajorCodes(courseEdit.programmes, false).length === 0) {
-      showAppNotification("Select at least one major or choose all majors in the selected levels.", "error");
+      showAppNotification("Select at least one major or choose all majors in the selected levels.",
+        "error",
+      );
       return;
     }
     if (
@@ -4503,7 +4525,10 @@ function AdminPortal({
             getCourseMajorCodes(courseEdit.programmes, false).includes(track.major)),
       )
     ) {
-      showAppNotification("The selected elective track must match one of the selected majors.", "error");
+      showAppNotification(
+        "The selected elective track must match one of the selected majors.",
+        "error",
+      );
       return;
     }
 
@@ -4530,6 +4555,9 @@ function AdminPortal({
 
     const oldTitle = originalCourse.title.replace(/\s*\(Elective\)$/i, "");
     const nextTitleBase = nextTitle.replace(/\s*\(Elective\)$/i, "");
+    const usesGroupLecturers = Boolean(courseEditEnrollmentPlan?.requiresSplit);
+    const nextGroupLecturers = usesGroupLecturers ? courseEdit.groupLecturers : {};
+    const nextFaculty = usesGroupLecturers ? "Unassigned" : facultyName;
     if (courseEdit.source === "course") {
       const eventsUpdated = setEvents((previousEvents) =>
         previousEvents.map((event) => {
@@ -4542,10 +4570,10 @@ function AdminPortal({
           return {
             ...event,
             title: updatedTitle,
-            person:
-              event.group && event.group !== "All"
-                ? courseEdit.groupLecturers[event.group]?.join("; ") || facultyName
-                : facultyName,
+            person: getCourseLecturerForGroup(
+              { faculty: nextFaculty, groupLecturers: nextGroupLecturers },
+              event.group && event.group !== "All" ? event.group : undefined,
+            ),
             level: courseEdit.levels[0],
             levels: courseEdit.levels,
             major:
@@ -4565,8 +4593,7 @@ function AdminPortal({
 
     if (
       assignedTrack &&
-      (previousAssignedTrack?.name !== assignedTrack.name ||
-        currentSemester !== nextSemester)
+      (previousAssignedTrack?.name !== assignedTrack.name || currentSemester !== nextSemester)
     ) {
       const targetCodes = nextSemester === 1 ? assignedTrack.semester1 : assignedTrack.semester2;
       if (targetCodes.length >= 2) {
@@ -4579,8 +4606,7 @@ function AdminPortal({
 
       setElectiveTracks((previousTracks) =>
         previousTracks.map((track) =>
-          track.name === previousAssignedTrack?.name ||
-            track.name === assignedTrack.name
+          track.name === previousAssignedTrack?.name || track.name === assignedTrack.name
             ? {
               ...track,
               semester1: track.semester1.filter(
@@ -4618,29 +4644,29 @@ function AdminPortal({
     const updateCourse = (course: CourseData): CourseData =>
       normalizeCourseIdentifier(course.code) === courseCode
         ? {
-          ...course,
-          title: nextTitle,
-          faculty: facultyName,
-          ...(isElective
-            ? {
-              ...(assignedTrack ? { electiveTrack: assignedTrack.name } : {}),
-              electiveMajor: assignedTrack?.major,
-              electiveSemester: nextSemester,
-            }
-            : {}),
-          isCore: courseEdit.isCore,
-          level: courseEdit.levels[0],
-          levels: courseEdit.levels,
-          universal: courseEdit.universal,
-          programmes: courseEdit.programmes,
-          lectureHours: courseEdit.weeklyHours,
-          labHours: 0,
-          weeklySessionHours: deriveSessionDistribution(courseEdit.weeklyHours),
-          sessionSplit: deriveSessionDistribution(courseEdit.weeklyHours).join("+"),
-          totalScheduledPeriods: courseEdit.weeklyHours,
-          sections: 1,
-          groupLecturers: courseEdit.groupLecturers,
-        }
+            ...course,
+            title: nextTitle,
+            faculty: nextFaculty,
+            ...(isElective
+              ? {
+                  ...(assignedTrack ? { electiveTrack: assignedTrack.name } : {}),
+                  electiveMajor: assignedTrack?.major,
+                  electiveSemester: nextSemester,
+                }
+              : {}),
+            isCore: courseEdit.isCore,
+            level: courseEdit.levels[0],
+            levels: courseEdit.levels,
+            universal: courseEdit.universal,
+            programmes: courseEdit.programmes,
+            lectureHours: courseEdit.weeklyHours,
+            labHours: 0,
+            weeklySessionHours: deriveSessionDistribution(courseEdit.weeklyHours),
+            sessionSplit: deriveSessionDistribution(courseEdit.weeklyHours).join("+"),
+            totalScheduledPeriods: courseEdit.weeklyHours,
+            sections: 1,
+            groupLecturers: nextGroupLecturers,
+          }
         : course;
     if (courseEdit.source === "track-elective") {
       setTrackElectiveCourses((previousCourses) => previousCourses.map(updateCourse));
@@ -4681,17 +4707,36 @@ function AdminPortal({
       return;
     }
 
+    const hasSplitGroups =
+      course.requiresSplit ||
+      Object.values(course.groupLecturers ?? {}).some((names) => names?.some(Boolean));
+    const updatedCourse = hasSplitGroups
+      ? {
+          ...course,
+          faculty: "Unassigned",
+          groupLecturers: {
+            "Group A": [lecturer],
+            "Group B": [lecturer],
+          },
+        }
+      : { ...course, faculty: lecturer, groupLecturers: {} };
     const eventsUpdated = setEvents((previousEvents) =>
       previousEvents.map((event) =>
-        eventMatchesCourse(event, course) ? { ...event, person: lecturer } : event,
+        eventMatchesCourse(event, course)
+          ? {
+              ...event,
+              person: getCourseLecturerForGroup(
+                updatedCourse,
+                event.group && event.group !== "All" ? event.group : undefined,
+              ),
+            }
+          : event,
       ),
     );
     if (!eventsUpdated) return;
     setCourses((previousCourses) =>
       previousCourses.map((item) =>
-        normalizeCourseIdentifier(item.code) === editingLecturerCode
-          ? { ...item, faculty: lecturer }
-          : item,
+        normalizeCourseIdentifier(item.code) === editingLecturerCode ? updatedCourse : item,
       ),
     );
     showAppNotification(`Lecturer updated for ${course.code}.`, "success");
@@ -5875,7 +5920,8 @@ function AdminPortal({
                     filename="academic-city-master-timetable.pdf"
                     className="tt-action-btn"
                     pdfData={{
-                      title: `Academic City University · ${viewMode === "programme"
+                      title: `Academic City University · ${
+                        viewMode === "programme"
                         ? programmeTimetableTitle
                         : viewMode === "lecturer"
                           ? `Faculty Timetable: ${selectedLecturerMember?.name ?? "Select a lecturer"}`
@@ -6204,19 +6250,14 @@ function AdminPortal({
                           className="spreadsheet-btn"
                           onClick={() => {
                             const reason = window.prompt(
-                              "Why does this timetable need revision?",
-                            )?.trim();
+                              "Why does this timetable need revision?")
+                              ?.trim();
                             if (!reason) return;
                             const now = new Date().toISOString();
                             setFaculty((prev) =>
                               prev.map((item) =>
                                 item.id === reviewedLecturer.id
-                                  ? requestTimetableRevision(
-                                    item,
-                                    "Admin",
-                                    reason,
-                                    now,
-                                  )
+                                  ? requestTimetableRevision(item, "Admin", reason, now)
                                   : item,
                               ),
                             );
@@ -6388,8 +6429,7 @@ function AdminPortal({
                 [
                   "Available now",
                   availableRoomCount.toString(),
-                  "Free at the current time",
-                ],
+                  "Free at the current time"],
                 [
                   "In session",
                   inUseRoomCount.toString(),
@@ -6398,8 +6438,7 @@ function AdminPortal({
                 [
                   "Maintenance",
                   maintenanceRoomCount.toString(),
-                  "Unavailable for classes",
-                ],
+                  "Unavailable for classes"],
               ].map((item, index) => (
                 <article className={index === 3 ? "attention" : ""} key={item[0]}>
                   <span>{item[0]}</span>
@@ -7406,9 +7445,7 @@ function AdminPortal({
                         <CourseLevelSelector
                           selectedLevels={courseEdit.levels}
                           onChange={(levels) =>
-                            setCourseEdit((current) =>
-                              current ? { ...current, levels } : current,
-                            )
+                            setCourseEdit((current) => (current ? { ...current, levels } : current))
                           }
                         />
                       </div>
@@ -7441,10 +7478,7 @@ function AdminPortal({
                                 ? {
                                   ...current,
                                   universal: false,
-                                  programmes: getProgrammeListValue(
-                                    majors,
-                                    academicProgrammes,
-                                  ),
+                                    programmes: getProgrammeListValue(majors, academicProgrammes),
                                 }
                                 : current,
                             )
@@ -7490,11 +7524,16 @@ function AdminPortal({
                     <div className="course-update-form__grid">
                       {courseEditEnrollmentPlan?.requiresSplit ? (
                         <>
+                          <p className="course-enrollment-warning">
+                            Choose the same lecturer for both groups to assign one lecturer to the
+                            whole class, or choose one lecturer for each group.
+                          </p>
                           <div>
                             <span>Group A lecturers</span>
                             <FacultySearchPicker
                               selectedNames={courseEdit.groupLecturers["Group A"] ?? []}
                               facultyMembers={faculty}
+                              maxSelections={1}
                               onChange={(names) =>
                                 setCourseEdit((current) =>
                                   current
@@ -7515,6 +7554,7 @@ function AdminPortal({
                             <FacultySearchPicker
                               selectedNames={courseEdit.groupLecturers["Group B"] ?? []}
                               facultyMembers={faculty}
+                              maxSelections={1}
                               onChange={(names) =>
                                 setCourseEdit((current) =>
                                   current
@@ -7540,6 +7580,7 @@ function AdminPortal({
                               .map((name) => name.trim())
                               .filter(Boolean)}
                             facultyMembers={faculty}
+                            maxSelections={1}
                             onChange={(names) =>
                               setCourseEdit((current) =>
                                 current
@@ -7551,8 +7592,7 @@ function AdminPortal({
                         </div>
                       )}
                     </div>
-                    {courseEditEnrollmentPlan &&
-                      !courseEditEnrollmentPlan.groupingPossible && (
+                    {courseEditEnrollmentPlan && !courseEditEnrollmentPlan.groupingPossible && (
                         <p className="course-update-form__hint">
                           A valid two-group arrangement cannot be made with the available classroom
                           capacities.
@@ -7724,30 +7764,14 @@ function TeacherPortal({
     if (!matchedFaculty) return [];
 
     const lecturerName = normalizeLecturerName(matchedFaculty.name);
-    const handledCourseCodes = new Set(
-      (currentFaculty.coursesHandled ?? [])
-        .map((entry) => entry.split("-")[0]?.trim())
-        .filter(Boolean)
-        .map((code) => normalizeCourseIdentifier(code)),
-    );
-    const timetableCourseCodes = new Set(
-      teacherEvents.map((event) => normalizeCourseIdentifier(event.code)),
-    );
 
     return courses.filter((course) => {
       if ((course.semester ?? activeTeacherSemester) !== activeTeacherSemester) return false;
-
-      const assignedByName = course.faculty
-        .split(/[;,]/)
-        .map(normalizeLecturerName)
-        .some((name) => name === lecturerName);
-      const courseCode = normalizeCourseIdentifier(course.code);
-
-      return (
-        assignedByName || handledCourseCodes.has(courseCode) || timetableCourseCodes.has(courseCode)
+      return getAssignedLecturers(course).some(
+        (name) => normalizeLecturerName(name) === lecturerName,
       );
     });
-  }, [courses, currentFaculty, matchedFaculty, teacherEvents, activeTeacherSemester]);
+  }, [courses, matchedFaculty, activeTeacherSemester]);
 
   const getTeacherScheduleSuggestions = (event: TimetableEvent, onlineMeeting = false) => {
     const days =
@@ -8718,7 +8742,11 @@ function TeacherPortal({
                             );
                             return;
                           }
-                          const ok = downloadTimetableICS("teacher-timetable.ics", teacherEvents, opts);
+                          const ok = downloadTimetableICS(
+                            "teacher-timetable.ics",
+                            teacherEvents,
+                            opts,
+                          );
                           showAppNotification(
                             !ok
                               ? "No classes scheduled yet to export."
@@ -8871,7 +8899,7 @@ function StudentPortal({
       if (saved && (validMajorCodes.has(saved) || saved === "BA")) {
         return saved;
       }
-    } catch { }
+    } catch {}
     return demoAccount.major ?? "CS";
   });
   const [studentLevel, setStudentLevel] = useState<AcademicLevel>(() => {
@@ -8884,7 +8912,7 @@ function StudentPortal({
       if (saved === "100" || saved === "200" || saved === "300" || saved === "400") {
         return saved;
       }
-    } catch { }
+    } catch {}
     return demoAccount.level ?? "400";
   });
   const studentProgrammesForLevel = academicProgrammes.filter((programme) =>
@@ -8895,7 +8923,7 @@ function StudentPortal({
     try {
       localStorage.setItem("ac_student_major", studentMajor);
       localStorage.setItem("ac_student_level", studentLevel);
-    } catch { }
+    } catch {}
   }, [studentMajor, studentLevel]);
 
   useEffect(() => {
@@ -9071,7 +9099,7 @@ function StudentPortal({
     prevIndexRef.current = nextIndex >= 0 ? nextIndex : prevIndexRef.current;
     try {
       sessionStorage.setItem("ac_active_tab_Student", label);
-    } catch { }
+    } catch {}
     setActiveTab(label);
     window.scrollTo({ top: 0, left: 0, behavior: "smooth" });
     document.documentElement.scrollTo({ top: 0, left: 0, behavior: "smooth" });
@@ -9081,7 +9109,7 @@ function StudentPortal({
   useEffect(() => {
     try {
       sessionStorage.setItem("ac_active_tab_Student", activeTab);
-    } catch { }
+    } catch {}
     const idx = studentNav.findIndex(([l]) => l === activeTab);
     if (idx >= 0) {
       prevIndexRef.current = idx;
@@ -10804,9 +10832,7 @@ export default function App() {
   }
 
   if (route === "home") {
-    return (
-      <PortalChooser onSelect={navigateToRoute} />
-    );
+    return <PortalChooser onSelect={navigateToRoute} />;
   }
 
   if (route === "student") {

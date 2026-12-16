@@ -29,6 +29,11 @@ import {
   requestTimetableRevision,
 } from "../src/lib/approvalWorkflow.ts";
 import { sortFacultyForAdminReview } from "../src/lib/adminOverview.ts";
+import {
+  getAssignedLecturers,
+  getCourseLecturerForGroup,
+  isLecturerAssignedToCourse,
+} from "../src/lib/lecturerAssignments.ts";
 import { DEFAULT_ACADEMIC_PROGRAMME_RECORDS } from "../src/lib/academicProgrammes.ts";
 
 const timingGrid = {
@@ -177,8 +182,22 @@ test("course enrollment plan derives split staffing from populations and room ca
   };
   const programmes = [
     { code: "CS", name: "Computer Science", department: "Computational Sciences", degreeType: "BSC", levels: ["300"], studentCounts: { "300": 45 } },
-    { code: "IT", name: "Information Technology", department: "Informatics", degreeType: "BSC", levels: ["300"], studentCounts: { "300": 30 } },
-    { code: "CE", name: "Computer Engineering", department: "Engineering", degreeType: "BSC", levels: ["300"], studentCounts: { "300": 20 } },
+    {
+      code: "IT",
+      name: "Information Technology",
+      department: "Informatics",
+      degreeType: "BSC",
+      levels: ["300"],
+      studentCounts: { "300": 30 },
+    },
+    {
+      code: "CE",
+      name: "Computer Engineering",
+      department: "Engineering",
+      degreeType: "BSC",
+      levels: ["300"],
+      studentCounts: { "300": 20 },
+    },
   ];
   const plan = calculateCourseEnrollmentPlan(
     course,
@@ -489,5 +508,43 @@ test("admin overview prioritizes confirmed lecturers awaiting approval ahead of 
       "Dr. Pending B",
       "Dr. Approved",
     ],
+  );
+});
+
+test("course lecturer assignments use group lecturers instead of a stale course lecturer", () => {
+  const course = {
+    faculty: "Former Lecturer",
+    groupLecturers: {
+      "Group A": ["Shared Lecturer"],
+      "Group B": ["Shared Lecturer"],
+    },
+  };
+
+  assert.deepEqual(getAssignedLecturers(course), ["Shared Lecturer"]);
+  assert.equal(isLecturerAssignedToCourse(course, " shared lecturer "), true);
+  assert.equal(isLecturerAssignedToCourse(course, "Former Lecturer"), false);
+  assert.equal(getCourseLecturerForGroup(course, "Group A"), "Shared Lecturer");
+  assert.equal(getCourseLecturerForGroup(course, undefined), "Shared Lecturer");
+});
+
+test("split course groups can be assigned to different lecturers or left unassigned", () => {
+  const course = {
+    faculty: "Unassigned",
+    groupLecturers: {
+      "Group A": ["Lecturer A"],
+      "Group B": ["Lecturer B"],
+    },
+  };
+
+  assert.deepEqual(getAssignedLecturers(course), ["Lecturer A", "Lecturer B"]);
+  assert.equal(getCourseLecturerForGroup(course, "Group A"), "Lecturer A");
+  assert.equal(getCourseLecturerForGroup(course, "Group B"), "Lecturer B");
+  assert.equal(getCourseLecturerForGroup(course, undefined), "Unassigned");
+  assert.equal(
+    getCourseLecturerForGroup(
+      { ...course, groupLecturers: { "Group A": ["Lecturer A"] } },
+      "Group B",
+    ),
+    "Unassigned",
   );
 });

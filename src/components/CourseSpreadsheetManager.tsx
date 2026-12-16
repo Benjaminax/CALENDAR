@@ -23,6 +23,7 @@ import { getCourseLevels, getCourseMajorCodes } from "../lib/courseProgrammes";
 import { deriveSessionDistribution } from "../lib/sessionDistribution";
 import { calculateCourseEnrollmentPlan } from "../lib/courseEnrollment";
 import type { StudentPopulationRecord } from "../lib/academicPopulations";
+import { getCourseLecturerForGroup, isLecturerAssignedToCourse } from "../lib/lecturerAssignments";
 
 interface CourseSpreadsheetManagerProps {
   courses: CourseData[];
@@ -78,6 +79,19 @@ function getLecturerNames(value: string | undefined) {
     .split(/[;,]/)
     .map((name) => name.trim())
     .filter((name) => name && name.toLowerCase() !== "unassigned");
+}
+
+function getGroupLecturerAssignments(
+  faculty: string | undefined,
+  groupLecturers: CourseData["groupLecturers"],
+) {
+  const hasGroupAssignments = Object.values(groupLecturers ?? {}).some((names) =>
+    names?.some(Boolean),
+  );
+  if (hasGroupAssignments) return groupLecturers ?? {};
+
+  const sharedLecturer = getLecturerNames(faculty).slice(0, 1);
+  return { "Group A": sharedLecturer, "Group B": sharedLecturer };
 }
 
 function getSelectedCourseMajors(
@@ -653,20 +667,10 @@ export default function CourseSpreadsheetManager({
     }
   }, [defaultOpenLecturers, onClearOpenLecturers]);
 
-  const resolveCourseName = (entry: string): string => {
-    const clean = entry.trim();
-    if (!clean) return "";
-    const match = courses.find(
-      (c) =>
-        c.code.toLowerCase() === clean.toLowerCase() ||
-        c.title.toLowerCase() === clean.toLowerCase(),
-    );
-    return match ? match.title : clean;
-  };
-
   const getLecturerCourseNames = (m: FacultyMember): string[] => {
-    const names = (m.coursesHandled || []).map(resolveCourseName).filter(Boolean);
-    return Array.from(new Set(names));
+    return courses
+      .filter((course) => isLecturerAssignedToCourse(course, m.name))
+      .map((course) => course.title);
   };
 
   const courseDepartments = useMemo(() => {
@@ -786,36 +790,29 @@ export default function CourseSpreadsheetManager({
     field: keyof CourseData,
     value: string | number | boolean | string[] | CourseData["groupLecturers"],
   ) => {
-    const isLecturerAssignment =
-      field === "faculty" || field === "groupLecturers";
+    const isLecturerAssignment = field === "faculty" || field === "groupLecturers";
 
     if (isLecturerAssignment) {
       const course = courses.find((item) => item.code === code);
       if (!course) return;
 
-      const nextCourse = { ...course, [field]: value };
-      const nextFaculty =
-        field === "faculty"
-          ? String(value)
-          : nextCourse.faculty;
-      const nextGroupLecturers =
-        field === "groupLecturers"
-          ? (value as CourseData["groupLecturers"])
-          : nextCourse.groupLecturers;
+      const nextCourse: CourseData = {
+        ...course,
+        ...(field === "faculty"
+          ? { faculty: String(value), groupLecturers: {} }
+          : { faculty: "Unassigned", groupLecturers: value as CourseData["groupLecturers"] }),
+      };
       const courseCode = course.code.toUpperCase().replace(/[^A-Z0-9]/g, "");
 
       const assignmentUpdated = setEvents((previousEvents) =>
         previousEvents.map((event) => {
           const eventCode = event.code.toUpperCase().replace(/[^A-Z0-9]/g, "");
-          if (!eventCode.includes(courseCode)) return event;
+          if (eventCode !== courseCode) return event;
 
           const group = event.group && event.group !== "All" ? event.group : undefined;
           return {
             ...event,
-            person:
-              group
-                ? nextGroupLecturers?.[group]?.join("; ") || nextFaculty
-                : nextFaculty,
+            person: getCourseLecturerForGroup(nextCourse, group),
           };
         }),
       );
@@ -833,6 +830,8 @@ export default function CourseSpreadsheetManager({
       prev.map((course) => {
         if (course.code === code) {
           const updated = { ...course, [field]: value };
+          if (field === "faculty") updated.groupLecturers = {};
+          if (field === "groupLecturers") updated.faculty = "Unassigned";
           // If enrollment changed, auto-check requiresSplit
           if (field === "enrollment") {
             const num = Number(value);
@@ -860,6 +859,93 @@ export default function CourseSpreadsheetManager({
         return course;
       }),
     );
+  };
+
+  const applyLecturerCourseSelection = (lecturerName: string, selectedNames: string[]) => {
+    const selectedCourseCodes = new Set(
+      selectedNames
+        .map(
+          (entry) =>
+            courses.find(
+              (course) =>
+                course.code.toLowerCase() === entry.trim().toLowerCase() ||
+                course.title.toLowerCase() === entry.trim().toLowerCase(),
+            )?.code,
+        )
+        .filter((code): code is string => Boolean(code))
+        .map((code) => code.toUpperCase().replace(/[^A-Z0-9]/g, "")),
+    );
+    let changed = false;
+    const nextCourses = courses.map((course) => {
+      const courseCode = course.code.toUpperCase().replace(/[^A-Z0-9]/g, "");
+      const selected = selectedCourseCodes.has(courseCode);
+      const currentlyAssigned = isLecturerAssignedToCourse(course, lecturerName);
+      if (selected === currentlyAssigned) return course;
+
+      changed = true;
+      const semester = course.semester ?? (currentSemester === "Semester 1" ? 1 : 2);
+      const plan = calculateCourseEnrollmentPlan(
+        course,
+        academicProgrammes,
+        electiveTracks,
+        studentPopulationRecords,
+        rooms ?? [],
+        academicYear,
+        semester,
+      );
+
+      if (selected) {
+        return plan.requiresSplit
+          ? {
+              ...course,
+              faculty: "Unassigned",
+              groupLecturers: {
+                "Group A": [lecturerName],
+                "Group B": [lecturerName],
+              },
+            }
+          : { ...course, faculty: lecturerName, groupLecturers: {} };
+      }
+
+      const remainingGroupLecturers = Object.fromEntries(
+        Object.entries(course.groupLecturers ?? {}).map(([group, names]) => [
+          group,
+          (names ?? []).filter(
+            (name) => name.trim().toLowerCase() !== lecturerName.trim().toLowerCase(),
+          ),
+        ]),
+      ) as CourseData["groupLecturers"];
+      const hasGroupAssignments = Object.values(remainingGroupLecturers ?? {}).some((names) =>
+        names?.some(Boolean),
+      );
+      return {
+        ...course,
+        faculty: "Unassigned",
+        groupLecturers: hasGroupAssignments ? remainingGroupLecturers : {},
+      };
+    });
+
+    if (!changed) return true;
+
+    const courseByCode = new Map(
+      nextCourses.map((course) => [course.code.toUpperCase().replace(/[^A-Z0-9]/g, ""), course]),
+    );
+    const eventsUpdated = setEvents((previousEvents) =>
+      previousEvents.map((event) => {
+        const eventCourseCode = event.code.toUpperCase().replace(/[^A-Z0-9]/g, "");
+        const course = courseByCode.get(eventCourseCode);
+        if (!course) return event;
+        const group = event.group && event.group !== "All" ? event.group : undefined;
+        return { ...event, person: getCourseLecturerForGroup(course, group) };
+      }),
+    );
+    if (!eventsUpdated) {
+      onNotify("Lecturer assignment blocked because it overlaps another scheduled class.", "error");
+      return false;
+    }
+
+    setCourses(nextCourses);
+    return true;
   };
 
   const handleCourseLevelsChange = (code: string, levels: AcademicLevel[]) => {
@@ -980,7 +1066,10 @@ export default function CourseSpreadsheetManager({
       labHours,
       weeklySessionHours: deriveSessionDistribution(totalHours),
       enrollment: 0,
-      faculty: newRowDraft.faculty?.trim() || "Unassigned",
+      faculty:
+        Object.values(newRowDraft.groupLecturers ?? {}).some((names) => names?.some(Boolean))
+          ? "Unassigned"
+          : newRowDraft.faculty?.trim() || "Unassigned",
       groupLecturers: newRowDraft.groupLecturers,
       requiresSplit: false,
       groupAllocation: undefined,
@@ -1036,6 +1125,12 @@ export default function CourseSpreadsheetManager({
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, ".")
       .replace(/^\.+|\.+$/g, "");
+    const coursesHandled = newLecturerDraft.coursesHandled
+      .split(/[;,]/)
+      .map((course) => course.trim())
+      .filter(Boolean);
+    if (!applyLecturerCourseSelection(name, coursesHandled)) return;
+
     const newMember: FacultyMember = {
       id: `fac-${Date.now()}`,
       name,
@@ -1044,10 +1139,7 @@ export default function CourseSpreadsheetManager({
       confirmed: false,
       confirmedAt: null,
       loadHours: 0,
-      coursesHandled: newLecturerDraft.coursesHandled
-        .split(/[;,]/)
-        .map((c) => c.trim())
-        .filter(Boolean),
+      coursesHandled,
       unavailability: [],
     };
     setFacultyMembers((prev) => [newMember, ...prev]);
@@ -1067,11 +1159,64 @@ export default function CourseSpreadsheetManager({
     value: string,
   ) => {
     if (!setFacultyMembers) return;
+    if (field === "name") {
+      const lecturer = facultyMembers.find((member) => member.id === id);
+      const nextName = value.trim();
+      if (!lecturer || !nextName) {
+        onNotify("Enter a lecturer name before saving.", "error");
+        return;
+      }
+      if (
+        facultyMembers.some(
+          (member) =>
+            member.id !== id && member.name.trim().toLowerCase() === nextName.toLowerCase(),
+        )
+      ) {
+        onNotify(`Lecturer "${nextName}" already exists.`, "error");
+        return;
+      }
+
+      const previousName = lecturer.name.trim().toLowerCase();
+      const nextCourses = courses.map((course) => ({
+        ...course,
+        faculty: course.faculty
+          .split(/[;,]/)
+          .map((name) => (name.trim().toLowerCase() === previousName ? nextName : name.trim()))
+          .join("; "),
+        groupLecturers: Object.fromEntries(
+          Object.entries(course.groupLecturers ?? {}).map(([group, names]) => [
+            group,
+            (names ?? []).map((name) =>
+              name.trim().toLowerCase() === previousName ? nextName : name,
+            ),
+          ]),
+        ) as CourseData["groupLecturers"],
+      }));
+      const eventsUpdated = setEvents((previousEvents) =>
+        previousEvents.map((event) => ({
+          ...event,
+          person: event.person
+            .split(/[;,]/)
+            .map((name) => (name.trim().toLowerCase() === previousName ? nextName : name.trim()))
+            .join("; "),
+        })),
+      );
+      if (!eventsUpdated) {
+        onNotify(
+          "Lecturer name change blocked because it would create a timetable overlap.",
+          "error",
+        );
+        return;
+      }
+      setCourses(nextCourses);
+    }
     setFacultyMembers((prev) => prev.map((m) => (m.id === id ? { ...m, [field]: value } : m)));
   };
 
   const handleUpdateLecturerCourseList = (id: string, nextNames: string[]) => {
     if (!setFacultyMembers) return;
+    const lecturer = facultyMembers.find((member) => member.id === id);
+    if (!lecturer || !applyLecturerCourseSelection(lecturer.name, nextNames)) return;
     setFacultyMembers((prev) =>
       prev.map((m) => (m.id === id ? { ...m, coursesHandled: nextNames } : m)),
     );
@@ -1601,15 +1746,28 @@ export default function CourseSpreadsheetManager({
                 </div>
                 {newCourseEnrollmentPlan.requiresSplit ? (
                   <>
+                    <p className="course-enrollment-warning">
+                      Choose the same lecturer for both groups to assign one lecturer to the whole
+                      class, or choose one lecturer for each group.
+                    </p>
                     <div className="course-audience-field">
                       <label>Group A Lecturers</label>
                       <FacultySearchPicker
-                        selectedNames={newRowDraft.groupLecturers?.["Group A"] ?? []}
+                        selectedNames={
+                          getGroupLecturerAssignments(
+                            newRowDraft.faculty,
+                            newRowDraft.groupLecturers,
+                          )["Group A"] ?? []
+                        }
                         facultyMembers={facultyMembers}
+                        maxSelections={1}
                         onChange={(names) =>
                           setNewRowDraft((p) => ({
                             ...p,
-                            groupLecturers: { ...p.groupLecturers, "Group A": names },
+                            groupLecturers: {
+                              ...getGroupLecturerAssignments(p.faculty, p.groupLecturers),
+                              "Group A": names,
+                            },
                           }))
                         }
                       />
@@ -1617,12 +1775,21 @@ export default function CourseSpreadsheetManager({
                     <div className="course-audience-field">
                       <label>Group B Lecturers</label>
                       <FacultySearchPicker
-                        selectedNames={newRowDraft.groupLecturers?.["Group B"] ?? []}
+                        selectedNames={
+                          getGroupLecturerAssignments(
+                            newRowDraft.faculty,
+                            newRowDraft.groupLecturers,
+                          )["Group B"] ?? []
+                        }
                         facultyMembers={facultyMembers}
+                        maxSelections={1}
                         onChange={(names) =>
                           setNewRowDraft((p) => ({
                             ...p,
-                            groupLecturers: { ...p.groupLecturers, "Group B": names },
+                            groupLecturers: {
+                              ...getGroupLecturerAssignments(p.faculty, p.groupLecturers),
+                              "Group B": names,
+                            },
                           }))
                         }
                       />
@@ -1634,6 +1801,7 @@ export default function CourseSpreadsheetManager({
                     <FacultySearchPicker
                       selectedNames={getLecturerNames(newRowDraft.faculty)}
                       facultyMembers={facultyMembers}
+                      maxSelections={1}
                       onChange={(names) =>
                         setNewRowDraft((p) => ({
                           ...p,
@@ -1944,14 +2112,26 @@ export default function CourseSpreadsheetManager({
                             </label>
                             {enrollmentPlan.requiresSplit ? (
                               <>
+                                <p className="course-enrollment-warning">
+                                  Choose the same lecturer for both groups to assign one lecturer to
+                                  the whole class, or choose one lecturer for each group.
+                                </p>
                                 <div className="course-audience-field">
                                   <span>Group A lecturers</span>
                                   <FacultySearchPicker
-                                    selectedNames={c.groupLecturers?.["Group A"] ?? []}
+                                    selectedNames={
+                                      getGroupLecturerAssignments(c.faculty, c.groupLecturers)[
+                                        "Group A"
+                                      ] ?? []
+                                    }
                                     facultyMembers={facultyMembers}
+                                    maxSelections={1}
                                     onChange={(names) =>
                                       handleCellChange(c.code, "groupLecturers", {
-                                        ...c.groupLecturers,
+                                        ...getGroupLecturerAssignments(
+                                          c.faculty,
+                                          c.groupLecturers,
+                                        ),
                                         "Group A": names,
                                       })
                                     }
@@ -1960,11 +2140,19 @@ export default function CourseSpreadsheetManager({
                                 <div className="course-audience-field">
                                   <span>Group B lecturers</span>
                                   <FacultySearchPicker
-                                    selectedNames={c.groupLecturers?.["Group B"] ?? []}
+                                    selectedNames={
+                                      getGroupLecturerAssignments(c.faculty, c.groupLecturers)[
+                                        "Group B"
+                                      ] ?? []
+                                    }
                                     facultyMembers={facultyMembers}
+                                    maxSelections={1}
                                     onChange={(names) =>
                                       handleCellChange(c.code, "groupLecturers", {
-                                        ...c.groupLecturers,
+                                        ...getGroupLecturerAssignments(
+                                          c.faculty,
+                                          c.groupLecturers,
+                                        ),
                                         "Group B": names,
                                       })
                                     }
@@ -2229,8 +2417,18 @@ export default function CourseSpreadsheetManager({
                                       : `${pendingImport.result.addedCount} new lecturers and ${pendingImport.result.updatedCount} updates`}
                                     . Existing records are updated only after you confirm.
                                   </p>
-                                  <div style={{ overflowX: "auto", border: "1px solid #e2e8f0", borderRadius: "8px" }}>
-                                    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "12px" }}>
+                                  <div style={{ overflowX: "auto",
+                                      border: "1px solid #e2e8f0",
+                                      borderRadius: "8px",
+                                    }}
+                                  >
+                                    <table
+                                      style={{
+                                        width: "100%",
+                                        borderCollapse: "collapse",
+                                        fontSize: "12px",
+                                      }}
+                                    >
                                       <tbody>
                                         {pendingImport.rows.slice(0, 6).map((row, rowIndex) => (
                                           <tr key={`${row.join("-")}-${rowIndex}`}>
