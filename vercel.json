@@ -1,4 +1,12 @@
 {
+  "functions": {
+    "api/auth.ts": {
+      "includeFiles": "src/lib/timetableConflicts.ts"
+    },
+    "api/workspace.ts": {
+      "includeFiles": "src/lib/timetableConflicts.ts"
+    }
+  },
   "headers": [
     {
       "source": "/(.*)",
