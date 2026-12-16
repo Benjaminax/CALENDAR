@@ -4,6 +4,7 @@ import {
   mergeTeacherUnavailability,
   redactFacultyForRole,
   resolveWorkspaceRole,
+  getAdminEmails,
   resolveWorkspaceIdentity,
   resolveWorkspaceRequestIdentity,
   sanitizePublicStudentWorkspace,
@@ -11,6 +12,19 @@ import {
   mergeTeacherTimetableEvents,
   WorkspaceAuthError,
 } from "../api/workspace.ts";
+
+test("additional administrator emails merge with the existing allowlist", () => {
+  const admins = getAdminEmails(
+    " admin@example.edu,owner@example.edu ",
+    "BENJAMIN@ACITY.EDU.GH, admin@example.edu",
+  );
+
+  assert.deepEqual([...admins], [
+    "admin@example.edu",
+    "owner@example.edu",
+    "benjamin@acity.edu.gh",
+  ]);
+});
 
 test("a dual-role account can select Teacher only when its faculty record matches", () => {
   assert.equal(resolveWorkspaceRole(true, true, "Admin"), "Admin");

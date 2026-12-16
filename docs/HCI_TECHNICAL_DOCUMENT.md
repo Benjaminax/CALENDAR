@@ -209,7 +209,7 @@ Student workspace reads are public, but sensitive faculty and administrative fie
 
 - Students can read public timetable/course data.
 - Lecturer access requires the account email to match a faculty record.
-- Administrator access requires an email listed in `ADMIN_EMAILS`.
+- Administrator access requires an email listed in `ADMIN_EMAILS` or `ADMIN_EMAILS_ADDITIONAL`.
 - Staff write operations require an authenticated staff role.
 - Public responses exclude staff emails and administrative fields.
 - A missing or invalid bearer token is rejected for protected staff operations.
@@ -291,6 +291,7 @@ Use `.env.example` as a reference. Required variables for shared workspace mode 
 MONGODB_URI=<MongoDB connection URI>
 MONGODB_DB=<database name>
 ADMIN_EMAILS=<comma-separated administrator emails>
+ADMIN_EMAILS_ADDITIONAL=<optional comma-separated additional administrator emails>
 GOOGLE_CLIENT_ID=<Google OAuth client ID>
 ```
 

@@ -18,6 +18,9 @@ export default defineConfig(({ mode }) => {
   if (env.ADMIN_EMAILS && !process.env.ADMIN_EMAILS) {
     process.env.ADMIN_EMAILS = env.ADMIN_EMAILS;
   }
+  if (env.ADMIN_EMAILS_ADDITIONAL && !process.env.ADMIN_EMAILS_ADDITIONAL) {
+    process.env.ADMIN_EMAILS_ADDITIONAL = env.ADMIN_EMAILS_ADDITIONAL;
+  }
 
   // .figma/make/deploy-preview passes `--mode development` for cached-preview builds.
   const emitSourcemaps = mode === "development";

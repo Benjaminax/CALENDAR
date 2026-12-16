@@ -53,6 +53,15 @@ function normalizeEmail(value: unknown): string {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
 
+export function getAdminEmails(...values: (string | undefined)[]): Set<string> {
+  return new Set(
+    values
+      .flatMap((value) => (value || "").split(","))
+      .map(normalizeEmail)
+      .filter(Boolean),
+  );
+}
+
 export function resolveWorkspaceRole(
   isAdmin: boolean,
   isTeacher: boolean,
@@ -88,8 +97,9 @@ async function getRoleForEmail(
   client: MongoClient,
   requestedRole?: WorkspacePortalRole,
 ): Promise<WorkspaceRole> {
-  const admins = new Set(
-    (process.env.ADMIN_EMAILS || "").split(",").map(normalizeEmail).filter(Boolean),
+  const admins = getAdminEmails(
+    process.env.ADMIN_EMAILS,
+    process.env.ADMIN_EMAILS_ADDITIONAL,
   );
   const isAdmin = admins.has(email);
   if (requestedRole === "Admin" || (!requestedRole && isAdmin)) {
