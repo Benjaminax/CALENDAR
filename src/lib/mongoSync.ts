@@ -20,6 +20,19 @@ export interface UploadedSpreadsheetRecord {
   rowCount: number;
 }
 
+export interface SpreadsheetHistoryMetadata {
+  id: string;
+  key: "courses" | "lecturers" | "rooms";
+  fileName: string;
+  uploadedAt: string;
+  rowCount: number;
+}
+
+export type SpreadsheetHistoryEntry =
+  | (SpreadsheetHistoryMetadata & { key: "courses"; data: CourseData[] })
+  | (SpreadsheetHistoryMetadata & { key: "lecturers"; data: FacultyMember[] })
+  | (SpreadsheetHistoryMetadata & { key: "rooms"; data: RoomFacility[] });
+
 export type UploadedSpreadsheetsState = Partial<
   Record<"courses" | "lecturers" | "rooms", UploadedSpreadsheetRecord>
 >;
@@ -39,6 +52,7 @@ export interface CloudWorkspacePayload {
     semesterStartDate?: string;
     semesterEndDate?: string;
     uploadedSpreadsheets?: UploadedSpreadsheetsState;
+    spreadsheetHistory?: SpreadsheetHistoryEntry[];
     timingTemplate?: TimingTemplateConfig;
     academicProgrammes?: AcademicProgrammeRecord[];
     electiveTracks?: ElectiveTrack[];

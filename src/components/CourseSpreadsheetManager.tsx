@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
 import RoomFacilityManager from "./RoomFacilityManager";
+import ActionConfirmModal from "./ActionConfirmModal";
 import type {
   CourseData,
   ElectiveTrack,
@@ -611,6 +612,8 @@ export default function CourseSpreadsheetManager({
   const [editingRowKey, setEditingRowKey] = useState<string | null>(null);
   const [editingLecturerId, setEditingLecturerId] = useState<string | null>(null);
   const [deleteConfirmation, setDeleteConfirmation] = useState<CourseData | null>(null);
+  const [lecturerDeleteConfirmation, setLecturerDeleteConfirmation] =
+    useState<FacultyMember | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   const [pendingImport, setPendingImport] = useState<
     | {
@@ -1318,6 +1321,11 @@ export default function CourseSpreadsheetManager({
   };
 
   const handleDeleteLecturer = (member: FacultyMember) => {
+    if (!setFacultyMembers) return;
+    setLecturerDeleteConfirmation(member);
+  };
+
+  const confirmDeleteLecturer = (member: FacultyMember) => {
     if (!setFacultyMembers) return;
     setFacultyMembers((prev) => prev.filter((m) => m.id !== member.id));
     onNotify(`Lecturer "${member.name}" removed from storage.`, "info");
@@ -2646,58 +2654,52 @@ export default function CourseSpreadsheetManager({
         />
       )}
 
-      {/* Delete Confirmation Modal */}
-      {deleteConfirmation &&
-        createPortal(
-          <div className="modal-backdrop" onClick={() => setDeleteConfirmation(null)}>
-            <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-              <div className="modal-header">
-                <h3>Remove Course from Spreadsheet?</h3>
-                <button
-                  type="button"
-                  className="modal-close"
-                  onClick={() => setDeleteConfirmation(null)}
-                >
-                  &times;
-                </button>
-              </div>
-              <div className="modal-body">
-                <p>
-                  Are you sure you want to remove <strong>{deleteConfirmation.code}</strong> (
-                  <em>{deleteConfirmation.title}</em>)?
-                </p>
-                {events.some(
-                  (ev) =>
-                    ev.code.toLowerCase().replace(/\s+/g, "") ===
-                    deleteConfirmation.code.toLowerCase().replace(/\s+/g, ""),
-                ) && (
-                  <div className="modal-warning-box">
-                    <strong>Timetable Notice:</strong> This course is currently scheduled in active
-                    timetable periods. Removing it will automatically clear those scheduled sessions
-                    from the timetable.
-                  </div>
-                )}
-              </div>
-              <div className="modal-footer">
-                <button
-                  type="button"
-                  className="spreadsheet-btn"
-                  onClick={() => setDeleteConfirmation(null)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="spreadsheet-btn spreadsheet-btn--danger"
-                  onClick={() => handleConfirmDelete(deleteConfirmation)}
-                >
-                  Confirm Remove
-                </button>
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )}
+      {deleteConfirmation && (
+        <ActionConfirmModal
+          title="Remove course from catalog?"
+          description={
+            <>
+              <p>
+                Remove <strong>{deleteConfirmation.code}</strong> (<em>{deleteConfirmation.title}</em>)?
+                Type the course code to continue.
+              </p>
+              {events.some(
+                (event) =>
+                  event.code.toLowerCase().replace(/\s+/g, "") ===
+                  deleteConfirmation.code.toLowerCase().replace(/\s+/g, ""),
+              ) && (
+                <div className="modal-warning-box">
+                  <strong>Timetable notice:</strong> This course has scheduled sessions. Removing it
+                  also clears those sessions from the timetable. Type the course code to continue.
+                </div>
+              )}
+            </>
+          }
+          confirmationText={deleteConfirmation.code}
+          confirmLabel="Remove course"
+          onCancel={() => setDeleteConfirmation(null)}
+          onConfirm={() => handleConfirmDelete(deleteConfirmation)}
+        />
+      )}
+      {lecturerDeleteConfirmation && (
+        <ActionConfirmModal
+          title="Remove lecturer?"
+          description={
+            <p>
+              This permanently removes <strong>{lecturerDeleteConfirmation.name}</strong> from
+              lecturer records. Any course assignment references should be reviewed afterward.
+            </p>
+          }
+          confirmationText={lecturerDeleteConfirmation.name}
+          confirmLabel="Remove lecturer"
+          onCancel={() => setLecturerDeleteConfirmation(null)}
+          onConfirm={() => {
+            const member = lecturerDeleteConfirmation;
+            setLecturerDeleteConfirmation(null);
+            confirmDeleteLecturer(member);
+          }}
+        />
+      )}
     </div>
   );
 }

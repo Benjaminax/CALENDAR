@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
+import ActionConfirmModal from "./ActionConfirmModal";
 import {
   AcademicCalendarEntry,
   AcademicSemesterCalendar,
@@ -157,6 +158,7 @@ export function AcademicCalendarManager({
   const [message, setMessage] = useState("");
   const [formError, setFormError] = useState("");
   const [isSaving, setIsSaving] = useState(false);
+  const [pendingRemove, setPendingRemove] = useState<AcademicCalendarEntry | null>(null);
 
   useEffect(() => {
     setDraft(calendar);
@@ -492,8 +494,31 @@ export function AcademicCalendarManager({
           </div>
           <span className="academic-calendar-count">{entries.length} items</span>
         </header>
-        <CalendarEntries entries={entries} audience="Admin" onRemove={handleRemove} />
+        <CalendarEntries
+          entries={entries}
+          audience="Admin"
+          onRemove={(entry) => setPendingRemove(entry)}
+        />
       </section>
+      {pendingRemove && (
+        <ActionConfirmModal
+          title="Remove academic calendar event?"
+          description={
+            <p>
+              Remove <strong>{pendingRemove.title}</strong> from the shared academic calendar? This
+              change will be saved to the calendar database.
+            </p>
+          }
+          confirmationText={pendingRemove.title}
+          confirmLabel="Remove event"
+          onCancel={() => setPendingRemove(null)}
+          onConfirm={() => {
+            const entry = pendingRemove;
+            setPendingRemove(null);
+            void handleRemove(entry);
+          }}
+        />
+      )}
     </div>
   );
 }

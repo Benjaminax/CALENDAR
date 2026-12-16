@@ -13,6 +13,7 @@ import TimetableAutoGeneratorModal from "./components/TimetableAutoGeneratorModa
 import AcademicRolloverModal from "./components/AcademicRolloverModal";
 import SettingsSpreadsheetUploadCenter from "./components/SettingsSpreadsheetUploadCenter";
 import RoomFacilityManager from "./components/RoomFacilityManager";
+import ActionConfirmModal from "./components/ActionConfirmModal";
 import { academicYearOptions } from "./lib/academicCalendar";
 import {
   findCourseForTimetableEvent,
@@ -53,6 +54,7 @@ import {
   subscribeAuthExpired,
   subscribeAutoSaveStatus,
   type AutoSaveStatus,
+  type SpreadsheetHistoryEntry,
   type UploadedSpreadsheetsState,
 } from "./lib/mongoSync";
 import {
@@ -3409,6 +3411,8 @@ function AdminPortal({
   onReloadCloudWorkspace,
   uploadedSpreadsheets,
   setUploadedSpreadsheets,
+  spreadsheetHistory,
+  setSpreadsheetHistory,
   timingTemplate,
   setTimingTemplate,
   onLogout,
@@ -3451,6 +3455,8 @@ function AdminPortal({
   onReloadCloudWorkspace: () => void;
   uploadedSpreadsheets: UploadedSpreadsheetsState;
   setUploadedSpreadsheets: React.Dispatch<React.SetStateAction<UploadedSpreadsheetsState>>;
+  spreadsheetHistory: SpreadsheetHistoryEntry[];
+  setSpreadsheetHistory: React.Dispatch<React.SetStateAction<SpreadsheetHistoryEntry[]>>;
   timingTemplate: TimingTemplateConfig;
   setTimingTemplate: React.Dispatch<React.SetStateAction<TimingTemplateConfig>>;
   onLogout: () => void;
@@ -3892,16 +3898,14 @@ function AdminPortal({
   const totalFacultyCount = faculty.length;
   const prioritizedFaculty = useMemo(() => sortFacultyForAdminReview(faculty), [faculty]);
   const [openLecturersOnCourses, setOpenLecturersOnCourses] = useState(false);
+  const [clearAllConfirmOpen, setClearAllConfirmOpen] = useState(false);
+  const [reloadConfirmOpen, setReloadConfirmOpen] = useState(false);
+  const [resetSettingsConfirmOpen, setResetSettingsConfirmOpen] = useState(false);
+  const [revisionRequestTarget, setRevisionRequestTarget] = useState<FacultyMember | null>(null);
+  const [approvalRevocationTarget, setApprovalRevocationTarget] =
+    useState<FacultyMember | null>(null);
 
   const handleClearAllAdminData = () => {
-    if (
-      !window.confirm(
-        "Clear all courses, lecturers, timetables, elective data, exams, upcoming events, and mock student data? Classrooms and capacities will be preserved. This cannot be undone from this dialog.",
-      )
-    ) {
-      return;
-    }
-
     setCourses([]);
     setFaculty([]);
     setEvents([]);
@@ -5003,6 +5007,30 @@ function AdminPortal({
     showAppNotification("Reset calendar and timing settings to defaults.", "info");
   };
 
+  const handleUpdateLecturerApproval = (reviewedLecturer: FacultyMember) => {
+    const now = new Date().toISOString();
+    setFaculty((prev) =>
+      prev.map((item) =>
+        item.id === reviewedLecturer.id
+          ? item.adminApproved
+            ? {
+                ...item,
+                adminApproved: false,
+                adminApprovedAt: null,
+                approvalStatus: "Lecturer confirmed",
+              }
+            : approveTimetable(item, "Admin", now)
+          : item,
+      ),
+    );
+    showAppNotification(
+      reviewedLecturer.adminApproved
+        ? `Revoked approval for ${reviewedLecturer.name}.`
+        : `Approved ${reviewedLecturer.name}'s timetable.`,
+      "success",
+    );
+  };
+
   // Global Admin Undo / Redo History Stack
   type AdminSnapshot = {
     courses: CourseData[];
@@ -5184,7 +5212,11 @@ function AdminPortal({
                 </button>
               )}
               {autoSaveStatus === "conflict" && (
-                <button type="button" className="spreadsheet-btn" onClick={onReloadCloudWorkspace}>
+                <button
+                  type="button"
+                  className="spreadsheet-btn"
+                  onClick={() => setReloadConfirmOpen(true)}
+                >
                   Reload latest workspace
                 </button>
               )}
@@ -6258,24 +6290,7 @@ function AdminPortal({
                         <button
                           type="button"
                           className="spreadsheet-btn"
-                          onClick={() => {
-                            const reason = window.prompt(
-                              "Why does this timetable need revision?")
-                              ?.trim();
-                            if (!reason) return;
-                            const now = new Date().toISOString();
-                            setFaculty((prev) =>
-                              prev.map((item) =>
-                                item.id === reviewedLecturer.id
-                                  ? requestTimetableRevision(item, "Admin", reason, now)
-                                  : item,
-                              ),
-                            );
-                            showAppNotification(
-                              `Requested timetable review from ${reviewedLecturer.name}.`,
-                              "info",
-                            );
-                          }}
+                          onClick={() => setRevisionRequestTarget(reviewedLecturer)}
                         >
                           Request Revision
                         </button>
@@ -6284,29 +6299,11 @@ function AdminPortal({
                         type="button"
                         className="spreadsheet-btn spreadsheet-btn--primary"
                         disabled={!reviewedLecturer.confirmed && !reviewedLecturer.adminApproved}
-                        onClick={() => {
-                          const now = new Date().toISOString();
-                          setFaculty((prev) =>
-                            prev.map((item) =>
-                              item.id === reviewedLecturer.id
-                                ? item.adminApproved
-                                  ? {
-                                    ...item,
-                                    adminApproved: false,
-                                    adminApprovedAt: null,
-                                    approvalStatus: "Lecturer confirmed",
-                                  }
-                                  : approveTimetable(item, "Admin", now)
-                                : item,
-                            ),
-                          );
-                          showAppNotification(
-                            reviewedLecturer.adminApproved
-                              ? `Revoked approval for ${reviewedLecturer.name}.`
-                              : `Approved ${reviewedLecturer.name}'s timetable.`,
-                            "success",
-                          );
-                        }}
+                        onClick={() =>
+                          reviewedLecturer.adminApproved
+                            ? setApprovalRevocationTarget(reviewedLecturer)
+                            : handleUpdateLecturerApproval(reviewedLecturer)
+                        }
                       >
                         {reviewedLecturer.adminApproved
                           ? "Revoke Approval"
@@ -6486,7 +6483,7 @@ function AdminPortal({
               action={
                 <button
                   type="button"
-                  onClick={handleResetSettings}
+                  onClick={() => setResetSettingsConfirmOpen(true)}
                   style={{
                     padding: "8px 14px",
                     border: "1px solid #d1d5db",
@@ -6519,6 +6516,8 @@ function AdminPortal({
                 academicYear={academicYear}
                 uploadedSpreadsheets={uploadedSpreadsheets}
                 setUploadedSpreadsheets={setUploadedSpreadsheets}
+                spreadsheetHistory={spreadsheetHistory}
+                setSpreadsheetHistory={setSpreadsheetHistory}
                 cloudStatus={cloudStatus}
                 autoSaveStatus={autoSaveStatus}
                 onNotify={showAppNotification}
@@ -7079,7 +7078,7 @@ function AdminPortal({
                   <button
                     type="button"
                     className="spreadsheet-btn spreadsheet-btn--danger"
-                    onClick={handleClearAllAdminData}
+                    onClick={() => setClearAllConfirmOpen(true)}
                     title="Clear workspace data while preserving classrooms and capacities"
                   >
                     Clear All Data
@@ -7284,62 +7283,25 @@ function AdminPortal({
           document.body,
         )}
 
-      {courseToRemove &&
-        createPortal(
-          <div className="modal-backdrop" onClick={() => setCourseToRemove(null)}>
-            <div
-              className="modal-dialog course-update-modal"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="remove-course-title"
-              aria-describedby="remove-course-description"
-              onClick={(event) => event.stopPropagation()}
-            >
-              <div className="modal-header">
-                <h3 id="remove-course-title">
-                  <Icon name="delete-02" /> Remove Course
-                </h3>
-                <button
-                  type="button"
-                  className="close-btn"
-                  aria-label="Close remove course confirmation"
-                  onClick={() => setCourseToRemove(null)}
-                >
-                  &times;
-                </button>
-              </div>
-              <div className="modal-body">
-                <p style={{ margin: 0, fontSize: "13.5px" }}>
-                  Remove{" "}
-                  <strong>
-                    {courseToRemove.code} · {courseToRemove.title}
-                  </strong>
-                  ?
-                </p>
-                <p
-                  id="remove-course-description"
-                  style={{ margin: "10px 0 0", color: "#555", fontSize: "12.5px", lineHeight: 1.5 }}
-                >
-                  This also removes its scheduled sessions, matching exam entry, and any elective
-                  track assignment. This action cannot be undone.
-                </p>
-              </div>
-              <div className="modal-footer">
-                <button
-                  type="button"
-                  className="secondary-action"
-                  onClick={() => setCourseToRemove(null)}
-                >
-                  Cancel
-                </button>
-                <button type="button" className="danger-action" onClick={handleRemoveCourse}>
-                  Remove Course
-                </button>
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )}
+      {courseToRemove && (
+        <ActionConfirmModal
+          title="Remove course?"
+          description={
+            <p>
+              Remove{" "}
+              <strong>
+                {courseToRemove.code} · {courseToRemove.title}
+              </strong>
+              ? This also deletes its scheduled sessions, matching exam entry, and elective track
+              assignments.
+            </p>
+          }
+          confirmationText={courseToRemove.code}
+          confirmLabel="Remove course"
+          onCancel={() => setCourseToRemove(null)}
+          onConfirm={handleRemoveCourse}
+        />
+      )}
 
       {courseEdit &&
         createPortal(
@@ -7658,6 +7620,111 @@ function AdminPortal({
       />
 
       {/* Academic Calendar Progression & Rollover Modal */}
+      {clearAllConfirmOpen && (
+        <ActionConfirmModal
+          title="Clear all workspace data?"
+          description={
+            <p>
+              This permanently removes all courses, lecturers, timetables, elective data, exams,
+              upcoming events, and mock student data from this workspace. Classrooms and capacities
+              will be kept. This action cannot be undone here.
+            </p>
+          }
+          confirmationText="CLEAR ALL DATA"
+          confirmLabel="Clear all data"
+          onCancel={() => setClearAllConfirmOpen(false)}
+          onConfirm={() => {
+            setClearAllConfirmOpen(false);
+            handleClearAllAdminData();
+          }}
+        />
+      )}
+      {reloadConfirmOpen && (
+        <ActionConfirmModal
+          title="Reload the shared workspace?"
+          description={
+            <p>
+              Any local changes that have not synced to the cloud will be discarded. The latest
+              shared workspace will replace the data currently shown here.
+            </p>
+          }
+          confirmationText="RELOAD"
+          confirmLabel="Reload workspace"
+          onCancel={() => setReloadConfirmOpen(false)}
+          onConfirm={() => {
+            setReloadConfirmOpen(false);
+            onReloadCloudWorkspace();
+          }}
+        />
+      )}
+      {resetSettingsConfirmOpen && (
+        <ActionConfirmModal
+          title="Reset calendar settings?"
+          description={
+            <p>
+              This resets the academic year, semester dates, teaching weeks, cohort settings,
+              Saturday scheduling, and timing template to their defaults.
+            </p>
+          }
+          confirmationText="RESET"
+          confirmLabel="Reset settings"
+          onCancel={() => setResetSettingsConfirmOpen(false)}
+          onConfirm={() => {
+            setResetSettingsConfirmOpen(false);
+            handleResetSettings();
+          }}
+        />
+      )}
+      {revisionRequestTarget && (
+        <ActionConfirmModal
+          title={`Request timetable revision`}
+          description={
+            <p>
+              Add a clear reason for requesting a timetable revision from{" "}
+              <strong>{revisionRequestTarget.name}</strong>.
+            </p>
+          }
+          inputLabel="Revision reason"
+          inputPlaceholder="Explain what needs to change"
+          requireInput
+          confirmLabel="Send revision request"
+          danger={false}
+          onCancel={() => setRevisionRequestTarget(null)}
+          onConfirm={(reason) => {
+            const target = revisionRequestTarget;
+            setRevisionRequestTarget(null);
+            if (!target) return;
+            const now = new Date().toISOString();
+            setFaculty((previous) =>
+              previous.map((item) =>
+                item.id === target.id
+                  ? requestTimetableRevision(item, "Admin", reason.trim(), now)
+                  : item,
+              ),
+            );
+            showAppNotification(`Requested timetable review from ${target.name}.`, "info");
+          }}
+        />
+      )}
+      {approvalRevocationTarget && (
+        <ActionConfirmModal
+          title="Revoke timetable approval?"
+          description={
+            <p>
+              This removes admin approval from <strong>{approvalRevocationTarget.name}</strong>'s
+              timetable.
+            </p>
+          }
+          confirmationText="REVOKE"
+          confirmLabel="Revoke approval"
+          onCancel={() => setApprovalRevocationTarget(null)}
+          onConfirm={() => {
+            const target = approvalRevocationTarget;
+            setApprovalRevocationTarget(null);
+            if (target) handleUpdateLecturerApproval(target);
+          }}
+        />
+      )}
       <AcademicRolloverModal
         isOpen={academicRolloverModalOpen}
         onClose={() => setAcademicRolloverModalOpen(false)}
@@ -7690,13 +7757,14 @@ function TeacherPortal({
   rooms,
   courses,
   electiveTracks,
-  saturdayEnabled,
   teacherEmail = "",
   academicYear = "2025/26",
   currentSemester = "Semester 2",
   teachingWeeks = DEFAULT_TEACHING_WEEKS,
   semesterStartDate = "2026-01-19",
   semesterEndDate = "2026-04-12",
+  autoSaveStatus = "idle",
+  onRetryCloudSync,
   onLogout,
 }: {
   events: TimetableEvent[];
@@ -7706,13 +7774,14 @@ function TeacherPortal({
   rooms: RoomFacility[];
   courses: CourseData[];
   electiveTracks: ElectiveTrack[];
-  saturdayEnabled: boolean;
   teacherEmail?: string;
   academicYear?: string;
   currentSemester?: "Semester 1" | "Semester 2";
   teachingWeeks?: number;
   semesterStartDate?: string;
   semesterEndDate?: string;
+  autoSaveStatus?: AutoSaveStatus;
+  onRetryCloudSync?: () => void;
   onLogout: () => void;
 }) {
   const [activeTab, setActiveTab] = useState(() => {
@@ -7783,11 +7852,27 @@ function TeacherPortal({
     });
   }, [courses, matchedFaculty, activeTeacherSemester]);
 
+  const areAllEventLecturersOptedIn = (event: TimetableEvent) => {
+    const assignedNames = event.person
+      .split(/[;,]/)
+      .map((name) => name.trim())
+      .filter((name) => name && name.toLowerCase() !== "unassigned");
+    return (
+      assignedNames.length > 0 &&
+      assignedNames.every((name) => {
+        const matches = faculty.filter(
+          (member) => member.name.trim().toLowerCase() === name.toLowerCase(),
+        );
+        return matches.length === 1 && matches[0].saturdayOptIn === true;
+      })
+    );
+  };
+
   const getTeacherScheduleSuggestions = (event: TimetableEvent, onlineMeeting = false) => {
-    const days =
-      event.day === 5 || (saturdayEnabled && currentFaculty.saturdayOptIn === true)
-        ? [0, 1, 2, 3, 4, 5]
-        : [0, 1, 2, 3, 4];
+    const canMoveToSaturday =
+      currentFaculty.saturdayOptIn === true &&
+      areAllEventLecturersOptedIn(event);
+    const days = event.day === 5 || canMoveToSaturday ? [0, 1, 2, 3, 4, 5] : [0, 1, 2, 3, 4];
 
     return getAvailableScheduleSuggestions({
       event,
@@ -7887,10 +7972,11 @@ function TeacherPortal({
     if (
       teacherNewDay === 5 &&
       teacherTargetEvent.day !== 5 &&
-      (!saturdayEnabled || currentFaculty.saturdayOptIn !== true)
+      (currentFaculty.saturdayOptIn !== true ||
+        !areAllEventLecturersOptedIn(teacherTargetEvent))
     ) {
       setTeacherRescheduleError(
-        "Saturday scheduling requires admin approval and this lecturer's Saturday opt-in.",
+        "You and every lecturer assigned to this shared class must opt in to Saturday classes.",
       );
       return;
     }
@@ -7929,6 +8015,10 @@ function TeacherPortal({
       return;
     setTeacherRescheduleOpen(false);
     setTeacherRescheduleError(null);
+    showAppNotification(
+      `${teacherTargetEvent.code} moved. Saving the timetable to the shared workspace.`,
+      "info",
+    );
   };
 
   const teacherRescheduleSuggestions = teacherTargetEvent
@@ -8230,29 +8320,27 @@ function TeacherPortal({
                     targetRef={timetableRef}
                     filename="academic-city-teaching-timetable.png"
                   />
-                  <button
-                    type="button"
-                    className="timetable-print-btn"
-                    onClick={() =>
-                      triggerGoogleCalendarSync(
-                        "teacher-timetable.ics",
-                        teacherEvents,
-                        {
-                          calendarName: `ACity Teaching · ${lecturerDisplayName}`,
-                          semesterStartDate,
-                          semesterEndDate,
-                          teachingWeeks,
-                        },
-                        "No classes scheduled yet to sync to Google Calendar.",
-                      )
-                    }
-                    title="Export your teaching timetable for Google Calendar"
-                  >
-                    <Icon name="calendar-03" /> Google Calendar
-                  </button>
                 </div>
               }
             />
+
+            {autoSaveStatus === "error" && (
+              <div className="operations" role="alert" aria-live="assertive">
+                The shared timetable could not be saved. Retry the sync or contact an
+                administrator before relying on this change.
+                {onRetryCloudSync && (
+                  <button type="button" className="spreadsheet-btn" onClick={onRetryCloudSync}>
+                    Retry sync
+                  </button>
+                )}
+              </div>
+            )}
+            {autoSaveStatus === "conflict" && (
+              <div className="operations" role="alert" aria-live="assertive">
+                The shared timetable changed elsewhere. Your move needs administrator review before
+                it can be saved.
+              </div>
+            )}
 
             <section ref={timetableRef} className="timetable-shell">
               <div className="timetable-toolbar">
@@ -8384,7 +8472,9 @@ function TeacherPortal({
 
                       <p className="teacher-reschedule-guidance">
                         Only suitable rooms and times that fit your availability and avoid your
-                        other classes are suggested.
+                        other classes are suggested. Your “Accept Saturday classes” opt-in enables
+                        Saturday moves even when the admin-wide Saturday setting is off. For shared
+                        classes, every assigned lecturer must opt in.
                       </p>
 
                       <label className="teacher-reschedule-label">
@@ -10411,6 +10501,9 @@ export default function App() {
   );
   const [uploadedSpreadsheets, setUploadedSpreadsheets] =
     usePersistentState<UploadedSpreadsheetsState>("ac_uploaded_spreadsheets_v1", {});
+  const [spreadsheetHistory, setSpreadsheetHistory] = usePersistentState<
+    SpreadsheetHistoryEntry[]
+  >("ac_spreadsheet_history_v1", []);
   const [timingTemplate, setTimingTemplate] = usePersistentState<TimingTemplateConfig>(
     "ac_timing_template_v1",
     DEFAULT_TIMING_TEMPLATE,
@@ -10431,14 +10524,6 @@ export default function App() {
   }, []);
 
   const handleReloadCloudWorkspace = useCallback(() => {
-    if (
-      !window.confirm(
-        "Reload the latest shared workspace? Any local changes that were not saved to the cloud will be discarded.",
-      )
-    ) {
-      return;
-    }
-
     clearCloudSyncSession();
     cloudHydratedRef.current = false;
     lastCloudDataRef.current = {};
@@ -10648,6 +10733,9 @@ export default function App() {
           if (payload.settings.uploadedSpreadsheets) {
             setUploadedSpreadsheets(payload.settings.uploadedSpreadsheets);
           }
+          if (Array.isArray(payload.settings.spreadsheetHistory)) {
+            setSpreadsheetHistory(payload.settings.spreadsheetHistory);
+          }
           if (Array.isArray(payload.settings.academicProgrammes)) {
             setAcademicProgrammes(payload.settings.academicProgrammes);
           }
@@ -10750,13 +10838,18 @@ export default function App() {
     if (
       !cloudHydratedRef.current ||
       cloudStatus !== "connected" ||
-      portal !== "Admin" ||
+      (portal !== "Admin" && portal !== "Teacher") ||
       !accessToken ||
       !shouldSyncCollection("events", events)
     ) {
       return;
     }
-    saveCollectionToCloud(accessToken, "events", events, "Admin");
+    saveCollectionToCloud(
+      accessToken,
+      "events",
+      events,
+      portal === "Teacher" ? "Teacher" : "Admin",
+    );
   }, [accessToken, cloudRetryVersion, events, cloudStatus, portal]);
 
   useEffect(() => {
@@ -10768,6 +10861,7 @@ export default function App() {
       semesterStartDate,
       semesterEndDate,
       uploadedSpreadsheets,
+      spreadsheetHistory,
       timingTemplate,
       academicProgrammes,
       electiveTracks,
@@ -10793,6 +10887,7 @@ export default function App() {
     semesterStartDate,
     semesterEndDate,
     uploadedSpreadsheets,
+    spreadsheetHistory,
     timingTemplate,
     academicProgrammes,
     electiveTracks,
@@ -10944,6 +11039,8 @@ export default function App() {
         onReloadCloudWorkspace={handleReloadCloudWorkspace}
         uploadedSpreadsheets={uploadedSpreadsheets}
         setUploadedSpreadsheets={setUploadedSpreadsheets}
+        spreadsheetHistory={spreadsheetHistory}
+        setSpreadsheetHistory={setSpreadsheetHistory}
         timingTemplate={timingTemplate}
         setTimingTemplate={setTimingTemplate}
         onLogout={handleLogout}
@@ -10961,13 +11058,14 @@ export default function App() {
         rooms={rooms}
         courses={courses}
         electiveTracks={electiveTracks}
-        saturdayEnabled={saturdayEnabled}
         teacherEmail={teacherEmail}
         academicYear={academicYear}
         currentSemester={currentSemester}
         teachingWeeks={teachingWeeks}
         semesterStartDate={semesterStartDate}
         semesterEndDate={semesterEndDate}
+        autoSaveStatus={autoSaveStatus}
+        onRetryCloudSync={handleRetryCloudSync}
         onLogout={handleLogout}
       />
     );

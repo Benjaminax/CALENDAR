@@ -1,6 +1,10 @@
 import { metric } from "@vercel/functions";
 import dns from "node:dns";
 import { MongoClient, type Document } from "mongodb";
+import {
+  getTimetableScheduleConflicts,
+  type TimetableConflictEvent,
+} from "../src/lib/timetableConflicts.ts";
 
 try {
   dns.setServers(["8.8.8.8", "1.1.1.1"]);
@@ -177,6 +181,13 @@ function pickRecordArrayFields(value: unknown, fields: string[]): unknown {
   return Array.isArray(value)
     ? value.filter(isRecord).map((record) => pickRecordFields(record, fields))
     : value;
+}
+
+export function sanitizeWorkspaceSettingsForRole(settings: unknown, role: WorkspaceRole): unknown {
+  if (role !== "Teacher" || !isRecord(settings)) return settings;
+  const sanitized = { ...settings };
+  delete sanitized.spreadsheetHistory;
+  return sanitized;
 }
 
 export function sanitizePublicStudentWorkspace(data: {
@@ -447,9 +458,9 @@ export function mergeTeacherUnavailability(
   submittedFaculty: Record<string, unknown>[],
   email: string,
 ): { data: unknown[] } | { error: { status: number; message: string } } {
-  const savedMatches = currentFaculty.filter(
-    (member) => isRecord(member) && normalizeEmail(member.email) === email,
-  );
+  const savedMatches = currentFaculty
+    .filter(isRecord)
+    .filter((member) => normalizeEmail(member.email) === email);
   const submittedMatches = submittedFaculty.filter(
     (member) => normalizeEmail(member.email) === email,
   );
@@ -497,6 +508,10 @@ export function mergeTeacherUnavailability(
     submittedMatches[0].confirmedAt === undefined
       ? savedMember.confirmedAt ?? null
       : submittedMatches[0].confirmedAt;
+  const saturdayOptIn =
+    submittedMatches[0].saturdayOptIn === undefined
+      ? savedMember.saturdayOptIn === true
+      : submittedMatches[0].saturdayOptIn;
   const approvalAudit = [...existingApprovalAudit];
   if (approvalStatus === "Lecturer confirmed" && savedMember.confirmed !== true) {
     approvalAudit.push({
@@ -524,6 +539,7 @@ export function mergeTeacherUnavailability(
     !approvalStatus ||
     !revisionRequests ||
     typeof confirmed !== "boolean" ||
+    typeof saturdayOptIn !== "boolean" ||
     (confirmedAt !== null && typeof confirmedAt !== "string")
   ) {
     return { error: { status: 400, message: "Invalid lecturer timetable update." } };
@@ -539,12 +555,215 @@ export function mergeTeacherUnavailability(
             unavailability,
             confirmed,
             confirmedAt,
+            saturdayOptIn,
             approvalStatus,
             revisionRequests,
             approvalAudit,
           }
         : saved;
     }),
+  };
+}
+
+function eventIncludesLecturer(event: Record<string, unknown>, lecturerName: string): boolean {
+  if (typeof event.person !== "string") return false;
+  const normalizedName = lecturerName.trim().toLowerCase();
+  return event.person
+    .split(/[;,]/)
+    .some((name) => name.trim().toLowerCase() === normalizedName);
+}
+
+function isTimetableConflictEvent(value: unknown): value is TimetableConflictEvent {
+  if (
+    !isRecord(value) ||
+    typeof value.day !== "number" ||
+    typeof value.start !== "number" ||
+    typeof value.major !== "string" ||
+    typeof value.level !== "string" ||
+    typeof value.semester !== "number"
+  ) {
+    return false;
+  }
+  const isOptionalString = (field: unknown) =>
+    field === undefined || typeof field === "string";
+  const isOptionalStringArray = (field: unknown) =>
+    field === undefined ||
+    (Array.isArray(field) && field.every((item) => typeof item === "string"));
+  return (
+    isOptionalString(value.id) &&
+    isOptionalString(value.code) &&
+    isOptionalString(value.title) &&
+    isOptionalString(value.person) &&
+    isOptionalString(value.room) &&
+    isOptionalString(value.group) &&
+    isOptionalString(value.cohort) &&
+    (value.span === undefined || typeof value.span === "number") &&
+    (value.isCore === undefined || typeof value.isCore === "boolean") &&
+    (value.onlineMeeting === undefined || typeof value.onlineMeeting === "boolean") &&
+    isOptionalStringArray(value.majors) &&
+    isOptionalStringArray(value.levels) &&
+    isOptionalStringArray(value.electiveTracks)
+  );
+}
+
+export function mergeTeacherTimetableEvents(
+  currentEvents: unknown[],
+  submittedEvents: Record<string, unknown>[],
+  currentFaculty: unknown[],
+  email: string,
+):
+  | { data: unknown[]; changed: boolean }
+  | { error: { status: number; message: string } } {
+  const facultyMatches = currentFaculty
+    .filter(isRecord)
+    .filter((member) => normalizeEmail(member.email) === email);
+  if (facultyMatches.length !== 1 || typeof facultyMatches[0].name !== "string") {
+    return { error: { status: 403, message: "No unique faculty record matches your account." } };
+  }
+  if (
+    !currentEvents.every(isRecord) ||
+    !submittedEvents.every((event) => typeof event.id === "string")
+  ) {
+    return { error: { status: 400, message: "Invalid timetable update." } };
+  }
+
+  const savedEvents = currentEvents;
+  const savedById = new Map<string, Record<string, unknown>>();
+  const submittedById = new Map<string, Record<string, unknown>>();
+  for (const event of savedEvents) {
+    if (typeof event.id !== "string" || savedById.has(event.id)) {
+      return { error: { status: 400, message: "Timetable events must have unique IDs." } };
+    }
+    savedById.set(event.id, event);
+  }
+  for (const event of submittedEvents) {
+    const id = event.id as string;
+    if (submittedById.has(id)) {
+      return { error: { status: 400, message: "Timetable events must have unique IDs." } };
+    }
+    submittedById.set(id, event);
+  }
+  if (
+    savedById.size !== submittedById.size ||
+    [...savedById.keys()].some((id) => !submittedById.has(id))
+  ) {
+    return { error: { status: 403, message: "Lecturers cannot add or remove timetable events." } };
+  }
+
+  const changedEvents: Array<{
+    saved: Record<string, unknown>;
+    submitted: Record<string, unknown>;
+  }> = [];
+  for (const [id, saved] of savedById) {
+    const submitted = submittedById.get(id);
+    if (!submitted) {
+      return { error: { status: 400, message: "Invalid timetable update." } };
+    }
+    const scheduleChanged =
+      saved.day !== submitted.day ||
+      saved.start !== submitted.start ||
+      (typeof saved.room === "string" ? saved.room : "") !==
+        (typeof submitted.room === "string" ? submitted.room : "") ||
+      (saved.onlineMeeting === true) !== (submitted.onlineMeeting === true);
+    if (!scheduleChanged) continue;
+
+    if (!eventIncludesLecturer(saved, String(facultyMatches[0].name))) {
+      return { error: { status: 403, message: "Lecturers can only reschedule their own classes." } };
+    }
+    if (
+      !Number.isInteger(submitted.day) ||
+      (submitted.day as number) < 0 ||
+      (submitted.day as number) > 5 ||
+      !Number.isInteger(submitted.start) ||
+      (submitted.start as number) < 0 ||
+      (submitted.start as number) > 31 ||
+      typeof submitted.room !== "string" ||
+      submitted.room.length > 160 ||
+      (submitted.onlineMeeting !== undefined && typeof submitted.onlineMeeting !== "boolean")
+    ) {
+      return { error: { status: 400, message: "Invalid timetable schedule values." } };
+    }
+    changedEvents.push({ saved, submitted });
+  }
+
+  if (changedEvents.length > 1) {
+    return { error: { status: 400, message: "A lecturer may reschedule one class at a time." } };
+  }
+
+  const changedEvent = changedEvents[0];
+  if (changedEvent && changedEvent.submitted.day === 5) {
+    const assignedNames =
+      typeof changedEvent.saved.person === "string"
+        ? changedEvent.saved.person
+            .split(/[;,]/)
+            .map((name) => name.trim())
+            .filter((name) => name && name.toLowerCase() !== "unassigned")
+        : [];
+    const allAssignedLecturersOptedIn =
+      facultyMatches[0].saturdayOptIn === true &&
+      assignedNames.length > 0 &&
+      assignedNames.every((name) => {
+        const matches = currentFaculty
+          .filter(isRecord)
+          .filter(
+            (member) =>
+              typeof member.name === "string" &&
+              member.name.trim().toLowerCase() === name.toLowerCase(),
+          );
+        return matches.length === 1 && matches[0].saturdayOptIn === true;
+      });
+    if (!allAssignedLecturersOptedIn) {
+      return {
+        error: {
+          status: 403,
+          message: "Every lecturer assigned to this class must opt in to Saturday classes.",
+        },
+      };
+    }
+  }
+
+  const mergedEvents: Record<string, unknown>[] = savedEvents.map((saved) => {
+    const submitted = typeof saved.id === "string" ? submittedById.get(saved.id) : undefined;
+    if (!changedEvent || changedEvent.saved.id !== saved.id || !submitted) {
+      return stripMongoId(saved);
+    }
+    const updated: Record<string, unknown> = {
+      ...stripMongoId(saved),
+      day: submitted.day,
+      start: submitted.start,
+      room: submitted.room,
+    };
+    if (submitted.onlineMeeting !== undefined) {
+      updated.onlineMeeting = submitted.onlineMeeting;
+    }
+    return updated;
+  });
+
+  if (changedEvent) {
+    const conflictEvents: TimetableConflictEvent[] = [];
+    for (const event of mergedEvents) {
+      if (!isTimetableConflictEvent(event)) {
+        return { error: { status: 400, message: "Invalid timetable event data." } };
+      }
+      conflictEvents.push(event);
+    }
+    const conflict = getTimetableScheduleConflicts(conflictEvents).find(
+      ({ first, second }) =>
+        first.id === changedEvent.saved.id || second.id === changedEvent.saved.id,
+    );
+    if (conflict) {
+      return {
+        error: {
+          status: 400,
+          message: "That move conflicts with another class. Choose another suggested time.",
+        },
+      };
+    }
+  }
+
+  return {
+    data: mergedEvents,
+    changed: changedEvents.length === 1,
   };
 }
 
@@ -634,7 +853,11 @@ export async function handleWorkspaceRequest(
     const workspaceData =
       method === "GET" && identity.role === "Student"
         ? sanitizePublicStudentWorkspace(data)
-        : { ...data, faculty: redactFacultyForRole(data.faculty, identity) };
+        : {
+            ...data,
+            faculty: redactFacultyForRole(data.faculty, identity),
+            settings: sanitizeWorkspaceSettingsForRole(data.settings, identity.role),
+          };
 
     return {
       status: 200,
@@ -652,7 +875,10 @@ export async function handleWorkspaceRequest(
     }
 
     const collection = body.collection;
-    if (identity.role !== "Admin" && !(identity.role === "Teacher" && collection === "faculty")) {
+    if (
+      identity.role !== "Admin" &&
+      !(identity.role === "Teacher" && (collection === "faculty" || collection === "events"))
+    ) {
       return { status: 403, payload: { error: "Your account cannot edit this workspace data." } };
     }
     const expectedRevision = body.revision;
@@ -682,6 +908,8 @@ export async function handleWorkspaceRequest(
     }
 
     const snapshots = db.collection<WorkspaceSnapshot>(WORKSPACE_SNAPSHOTS);
+    let teacherSaturdayOptInUpdated = false;
+    let teacherScheduleUpdated = false;
     if (identity.role === "Teacher") {
       const currentSnapshot = await snapshots.findOne({ _id: "faculty" });
       const currentFaculty = Array.isArray(currentSnapshot?.data)
@@ -690,15 +918,61 @@ export async function handleWorkspaceRequest(
             .collection("faculty")
             .find({}, { projection: { _id: 0 } })
             .toArray();
-      const mergeResult = mergeTeacherUnavailability(
-        currentFaculty,
-        data as Record<string, unknown>[],
-        identity.email,
-      );
-      if ("error" in mergeResult) {
-        return { status: mergeResult.error.status, payload: { error: mergeResult.error.message } };
+      if (collection === "faculty") {
+        if (!Array.isArray(data) || !data.every(isRecord)) {
+          return {
+            status: 400,
+            payload: { error: "Workspace collections must be arrays of records." },
+          };
+        }
+        const savedMember = currentFaculty.find(
+          (member) => isRecord(member) && normalizeEmail(member.email) === identity.email,
+        );
+        const submittedMember = data.find(
+          (member) => normalizeEmail(member.email) === identity.email,
+        );
+        teacherSaturdayOptInUpdated =
+          isRecord(savedMember) &&
+          isRecord(submittedMember) &&
+          typeof submittedMember.saturdayOptIn === "boolean" &&
+          (savedMember.saturdayOptIn === true) !== submittedMember.saturdayOptIn;
+        const mergeResult = mergeTeacherUnavailability(currentFaculty, data, identity.email);
+        if ("error" in mergeResult) {
+          return {
+            status: mergeResult.error.status,
+            payload: { error: mergeResult.error.message },
+          };
+        }
+        data = mergeResult.data;
+      } else {
+        const currentEventsSnapshot = await snapshots.findOne({ _id: "events" });
+        const currentEvents = Array.isArray(currentEventsSnapshot?.data)
+          ? currentEventsSnapshot.data
+          : await db
+              .collection("events")
+              .find({}, { projection: { _id: 0 } })
+              .toArray();
+        if (!Array.isArray(data) || !data.every(isRecord)) {
+          return {
+            status: 400,
+            payload: { error: "Workspace collections must be arrays of records." },
+          };
+        }
+        const mergeResult = mergeTeacherTimetableEvents(
+          currentEvents,
+          data,
+          currentFaculty,
+          identity.email,
+        );
+        if ("error" in mergeResult) {
+          return {
+            status: mergeResult.error.status,
+            payload: { error: mergeResult.error.message },
+          };
+        }
+        data = mergeResult.data;
+        teacherScheduleUpdated = mergeResult.changed;
       }
-      data = mergeResult.data;
     }
 
     const nextRevision = expectedRevision + 1;
@@ -732,6 +1006,13 @@ export async function handleWorkspaceRequest(
         }
         throw error;
       }
+    }
+
+    if (teacherSaturdayOptInUpdated) {
+      metric("workspace.teacher_saturday_opt_in_updates", 1, { outcome: "success" });
+    }
+    if (teacherScheduleUpdated) {
+      metric("workspace.teacher_schedule_updates", 1, { outcome: "success" });
     }
 
     return {

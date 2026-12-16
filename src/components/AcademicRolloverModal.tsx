@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
+import ActionConfirmModal from "./ActionConfirmModal";
 import type { TimetableEvent, TimetableEventsSetter } from "../App";
 
 interface AcademicRolloverModalProps {
@@ -49,11 +50,13 @@ export default function AcademicRolloverModal({
   );
   const [clearTimetable, setClearTimetable] = useState(true);
   const [confirmStep, setConfirmStep] = useState(false);
+  const [typedConfirmationOpen, setTypedConfirmationOpen] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
       setRolloverType(getRecommendedRolloverType());
       setConfirmStep(false);
+      setTypedConfirmationOpen(false);
     }
   }, [isOpen, currentSemester, cohortOneEnabled, cohortTwoEnabled]);
 
@@ -375,7 +378,7 @@ export default function AcademicRolloverModal({
             <button
               type="button"
               className="spreadsheet-btn spreadsheet-btn--danger"
-              onClick={handleExecuteRollover}
+              onClick={() => setTypedConfirmationOpen(true)}
             >
               Confirm &amp; Execute{" "}
               {rolloverType === "semester"
@@ -387,6 +390,27 @@ export default function AcademicRolloverModal({
           )}
         </div>
       </div>
+      {typedConfirmationOpen && (
+        <ActionConfirmModal
+          title="Confirm academic rollover"
+          description={
+            <p>
+              This will update the active academic term
+              {clearTimetable
+                ? " and remove current timetable sessions in the rollover scope"
+                : ""}
+              . Verify the progression details before continuing.
+            </p>
+          }
+          confirmationText={rolloverType === "year" ? "ROLLOVER" : "END SEMESTER"}
+          confirmLabel="Execute rollover"
+          onCancel={() => setTypedConfirmationOpen(false)}
+          onConfirm={() => {
+            setTypedConfirmationOpen(false);
+            handleExecuteRollover();
+          }}
+        />
+      )}
     </div>,
     document.body,
   );

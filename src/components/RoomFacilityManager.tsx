@@ -12,6 +12,7 @@ import {
   reassignEventsFromUnavailableRooms,
 } from "../lib/roomAvailability";
 import { getActiveTimingGrid } from "../lib/timingTemplate";
+import ActionConfirmModal from "./ActionConfirmModal";
 
 interface RoomFacilityManagerProps {
   rooms: RoomFacility[];
@@ -83,6 +84,7 @@ export default function RoomFacilityManager({
   } | null>(null);
   const [editingRoomCode, setEditingRoomCode] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<RoomFacility | null>(null);
+  const [pendingRoomDelete, setPendingRoomDelete] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [newRoomDraft, setNewRoomDraft] = useState<RoomFacility>({
@@ -389,17 +391,13 @@ export default function RoomFacilityManager({
   };
 
   const handleDeleteRoom = (roomCode: string) => {
+    setPendingRoomDelete(roomCode);
+  };
+
+  const confirmDeleteRoom = (roomCode: string) => {
     const scheduledCount = events.filter(
       (event) => !event.onlineMeeting && event.room === roomCode,
     ).length;
-    if (
-      scheduledCount > 0 &&
-      !window.confirm(
-        `"${roomCode}" has ${scheduledCount} scheduled class(es). They will be moved to a free suitable classroom where possible; any without a match will be left without a room. Delete this room?`,
-      )
-    ) {
-      return;
-    }
 
     if (scheduledCount > 0) {
       const remainingRooms = rooms.filter((room) => room.code !== roomCode);
@@ -1171,6 +1169,27 @@ export default function RoomFacilityManager({
           </div>,
           document.body,
         )}
+      {pendingRoomDelete && (
+        <ActionConfirmModal
+          title="Delete classroom?"
+          description={
+            <p>
+              {events.filter((event) => !event.onlineMeeting && event.room === pendingRoomDelete)
+                .length > 0
+                ? `"${pendingRoomDelete}" has ${events.filter((event) => !event.onlineMeeting && event.room === pendingRoomDelete).length} scheduled class(es). They will be moved to a free suitable classroom where possible; unmatched classes will be left without a room.`
+                : `This permanently deletes classroom "${pendingRoomDelete}" from the room list.`}
+            </p>
+          }
+          confirmationText={pendingRoomDelete}
+          confirmLabel="Delete classroom"
+          onCancel={() => setPendingRoomDelete(null)}
+          onConfirm={() => {
+            const roomCode = pendingRoomDelete;
+            setPendingRoomDelete(null);
+            confirmDeleteRoom(roomCode);
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -7,6 +7,8 @@ import {
   resolveWorkspaceIdentity,
   resolveWorkspaceRequestIdentity,
   sanitizePublicStudentWorkspace,
+  sanitizeWorkspaceSettingsForRole,
+  mergeTeacherTimetableEvents,
   WorkspaceAuthError,
 } from "../api/workspace.ts";
 
@@ -125,6 +127,18 @@ test("public student data excludes staff records and administrative fields", () 
   });
 });
 
+test("lecturer workspace reads do not expose spreadsheet history snapshots", () => {
+  const settings = {
+    academicYear: "2026/27",
+    spreadsheetHistory: [{ key: "lecturers", data: [{ email: "private@acity.edu.gh" }] }],
+  };
+
+  assert.deepEqual(sanitizeWorkspaceSettingsForRole(settings, "Teacher"), {
+    academicYear: "2026/27",
+  });
+  assert.deepEqual(sanitizeWorkspaceSettingsForRole(settings, "Admin"), settings);
+});
+
 test("rejects unverified and non-campus Google accounts", async () => {
   const originalFetch = globalThis.fetch;
   try {
@@ -190,7 +204,7 @@ test("redacts faculty emails for students while preserving the teacher's own ema
   assert.deepEqual(redactFacultyForRole(faculty, { role: "Admin", email: "" }), faculty);
 });
 
-test("teacher updates can change only their own availability and approval state", () => {
+test("teacher updates can change only their own availability, approval state, and Saturday opt-in", () => {
   const current = [
     {
       id: "one",
@@ -222,6 +236,7 @@ test("teacher updates can change only their own availability and approval state"
       approvalAudit: [],
       adminApproved: true,
       adminApprovedAt: "Tampered",
+      saturdayOptIn: true,
     },
     {
       id: "two",
@@ -241,6 +256,7 @@ test("teacher updates can change only their own availability and approval state"
         confirmed: true,
         confirmedAt: "2026-12-12",
         approvalStatus: "Lecturer confirmed",
+        saturdayOptIn: true,
         revisionRequests: [],
         approvalAudit: [
           {
@@ -255,6 +271,130 @@ test("teacher updates can change only their own availability and approval state"
       current[1],
     ],
   });
+});
+
+test("teacher schedule changes allow opted-in Saturday moves without admin-wide authorization", () => {
+  const faculty = [
+    { id: "one", email: "teacher.one@acity.edu.gh", name: "Teacher One", saturdayOptIn: true },
+  ];
+  const currentEvents = [
+    {
+      id: "event-1",
+      code: "CS101",
+      title: "Computing",
+      person: "Teacher One",
+      room: "R1",
+      day: 1,
+      start: 2,
+      span: 1,
+      major: "CS",
+      level: "100",
+      semester: 1,
+    },
+  ];
+  const submittedEvents = [{ ...currentEvents[0], day: 5, start: 3 }];
+
+  assert.deepEqual(
+    mergeTeacherTimetableEvents(
+      currentEvents,
+      submittedEvents,
+      faculty,
+      "teacher.one@acity.edu.gh",
+    ),
+    {
+      data: [{ ...currentEvents[0], day: 5, start: 3 }],
+      changed: true,
+    },
+  );
+});
+
+test("teacher schedule changes cannot alter another lecturer's class or bypass shared opt-in", () => {
+  const teacher = { id: "one", email: "teacher.one@acity.edu.gh", name: "Teacher One", saturdayOptIn: true };
+  const otherTeacher = {
+    id: "two",
+    email: "teacher.two@acity.edu.gh",
+    name: "Teacher Two",
+    saturdayOptIn: false,
+  };
+  const events = [
+    {
+      id: "event-1",
+      person: "Teacher One; Teacher Two",
+      room: "R1",
+      day: 1,
+      start: 2,
+      semester: 1,
+    },
+  ];
+
+  assert.equal(
+    "error" in
+      mergeTeacherTimetableEvents(
+        events,
+        [{ ...events[0], day: 5 }],
+        [teacher, otherTeacher],
+        teacher.email,
+      ),
+    true,
+  );
+  assert.equal(
+    "error" in
+      mergeTeacherTimetableEvents(
+        events,
+        [{ ...events[0], day: 5 }],
+        [teacher, otherTeacher],
+        otherTeacher.email,
+      ),
+    true,
+  );
+  assert.equal(
+    "error" in
+      mergeTeacherTimetableEvents(
+        [{ ...events[0], person: "Teacher Two" }],
+        [{ ...events[0], person: "Teacher Two", day: 2 }],
+        [teacher, otherTeacher],
+        teacher.email,
+      ),
+    true,
+  );
+});
+
+test("teacher schedule changes reject room conflicts with other classes", () => {
+  const faculty = [
+    { email: "teacher.one@acity.edu.gh", name: "Teacher One", saturdayOptIn: true },
+  ];
+  const events = [
+    {
+      id: "event-1",
+      code: "CS101",
+      person: "Teacher One",
+      room: "R1",
+      day: 1,
+      start: 2,
+      major: "CS",
+      level: "100",
+      semester: 1,
+    },
+    {
+      id: "event-2",
+      code: "ENG201",
+      person: "Teacher Two",
+      room: "R2",
+      day: 5,
+      start: 3,
+      major: "ENG",
+      level: "200",
+      semester: 1,
+    },
+  ];
+  const result = mergeTeacherTimetableEvents(
+    events,
+    [{ ...events[0], day: 5, start: 3, room: "R2" }, events[1]],
+    faculty,
+    "teacher.one@acity.edu.gh",
+  );
+
+  assert.equal("error" in result, true);
 });
 
 test("teacher update rejects malformed availability and duplicate identity rows", () => {

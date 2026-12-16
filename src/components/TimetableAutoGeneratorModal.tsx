@@ -35,6 +35,7 @@ import { getCourseLevels as getCourseLevelsFromData, getCourseMajorCodes } from 
 import { getActiveTimingGrid } from "../lib/timingTemplate";
 import { eventsConflictForStudent, getElectiveTracksForEvent } from "../lib/timetableConflicts";
 import { isRoomCompatibleWithCourse } from "../lib/roomAvailability";
+import ActionConfirmModal from "./ActionConfirmModal";
 import {
   findSharedCohortEvent,
   preserveEventsOutsideReplacementScope,
@@ -89,6 +90,9 @@ export default function TimetableAutoGeneratorModal({
     Record<string, string>
   >({});
   const [editingMajorCode, setEditingMajorCode] = useState<string | null>(null);
+  const [pendingMajorDelete, setPendingMajorDelete] =
+    useState<AcademicProgrammeRecord | null>(null);
+  const [replacementConfirmationOpen, setReplacementConfirmationOpen] = useState(false);
   const [majorDraft, setMajorDraft] = useState<{
     code: string;
     name: string;
@@ -240,7 +244,10 @@ export default function TimetableAutoGeneratorModal({
       );
       return;
     }
-    if (!window.confirm(`Delete ${programme.name} (${programme.code})?`)) return;
+    setPendingMajorDelete(programme);
+  };
+
+  const confirmDeleteMajor = (programme: AcademicProgrammeRecord) => {
     setAcademicProgrammes((previous) =>
       previous.filter((item) => item.code !== programme.code),
     );
@@ -414,7 +421,7 @@ export default function TimetableAutoGeneratorModal({
   };
 
   // Execution: Conflict-free auto scheduler algorithm
-  const handleExecuteAutoGenerate = () => {
+  const handleExecuteAutoGenerate = (replacementConfirmed = false) => {
     const coursesToSchedule = levelCourses.filter((c) => selectedCourseCodes[c.code]);
 
     if (coursesToSchedule.length === 0) {
@@ -435,6 +442,14 @@ export default function TimetableAutoGeneratorModal({
         `Cannot replace only ${selectedCohort} for ${sharedCohortEvent.code} because its existing session serves both cohorts. Choose Both cohorts or deselect this course.`,
         "error",
       );
+      return;
+    }
+
+    const replacedSessionCount = replaceExisting
+      ? events.length - preserveEventsOutsideReplacementScope(events, replacementScope).length
+      : 0;
+    if (replacedSessionCount > 0 && !replacementConfirmed) {
+      setReplacementConfirmationOpen(true);
       return;
     }
 
@@ -1608,12 +1623,50 @@ export default function TimetableAutoGeneratorModal({
             <button
               type="button"
               className="spreadsheet-btn spreadsheet-btn--accent"
-              onClick={handleExecuteAutoGenerate}
+              onClick={() => handleExecuteAutoGenerate()}
             >
               Generate Timetable Now
             </button>
           </div>
         </div>
+        {replacementConfirmationOpen && (
+          <ActionConfirmModal
+            title="Replace existing timetable sessions?"
+            description={
+              <p>
+                Existing sessions for the selected courses, level, semester, and cohort will be
+                removed before the new timetable is generated. Sessions outside that scope will be
+                preserved.
+              </p>
+            }
+            confirmationText="REPLACE"
+            confirmLabel="Replace and generate"
+            onCancel={() => setReplacementConfirmationOpen(false)}
+            onConfirm={() => {
+              setReplacementConfirmationOpen(false);
+              handleExecuteAutoGenerate(true);
+            }}
+          />
+        )}
+        {pendingMajorDelete && (
+          <ActionConfirmModal
+            title="Delete academic programme?"
+            description={
+              <p>
+                Delete <strong>{pendingMajorDelete.name}</strong> ({pendingMajorDelete.code}) from
+                academic programmes?
+              </p>
+            }
+            confirmationText={pendingMajorDelete.code}
+            confirmLabel="Delete programme"
+            onCancel={() => setPendingMajorDelete(null)}
+            onConfirm={() => {
+              const programme = pendingMajorDelete;
+              setPendingMajorDelete(null);
+              confirmDeleteMajor(programme);
+            }}
+          />
+        )}
       </div>
     </div>,
     document.body,

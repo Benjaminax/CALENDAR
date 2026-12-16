@@ -1,6 +1,7 @@
 import React, { useState, useRef } from "react";
 import type { UpcomingEventItem } from "../App";
 import { downloadCSV, readSpreadsheetFile } from "../lib/csvSpreadsheetUtils";
+import ActionConfirmModal from "./ActionConfirmModal";
 
 interface SemesterItinerarySpreadsheetProps {
   upcomingEvents: UpcomingEventItem[];
@@ -103,6 +104,7 @@ export default function SemesterItinerarySpreadsheet({
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<string>("All");
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [pendingDeleteEvent, setPendingDeleteEvent] = useState<UpcomingEventItem | null>(null);
   const [isAddingEvent, setIsAddingEvent] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -146,6 +148,8 @@ export default function SemesterItinerarySpreadsheet({
     setUpcomingEvents((prev) => prev.filter((item) => item.id !== id));
     onNotify(`Event "${name}" removed from semester itinerary.`, "info");
   };
+
+  const requestDeleteEvent = (item: UpcomingEventItem) => setPendingDeleteEvent(item);
 
   // Save new event
   const handleSaveNewEvent = () => {
@@ -572,7 +576,7 @@ export default function SemesterItinerarySpreadsheet({
                       <button
                         type="button"
                         className="spreadsheet-delete-btn"
-                        onClick={() => handleDeleteEvent(item.id, item.name)}
+                        onClick={() => requestDeleteEvent(item)}
                         title={`Remove event ${item.name}`}
                         aria-label={`Remove event ${item.name}`}
                       >
@@ -604,6 +608,25 @@ export default function SemesterItinerarySpreadsheet({
           All entries immediately reflect in student and lecturer portals under Upcoming Events.
         </span>
       </div>
+      {pendingDeleteEvent && (
+        <ActionConfirmModal
+          title="Remove itinerary event?"
+          description={
+            <p>
+              Remove <strong>{pendingDeleteEvent.name}</strong> from this semester's itinerary?
+              This also removes it from student and lecturer portals.
+            </p>
+          }
+          confirmationText={pendingDeleteEvent.name}
+          confirmLabel="Remove event"
+          onCancel={() => setPendingDeleteEvent(null)}
+          onConfirm={() => {
+            const event = pendingDeleteEvent;
+            setPendingDeleteEvent(null);
+            handleDeleteEvent(event.id, event.name);
+          }}
+        />
+      )}
     </div>
   );
 }
