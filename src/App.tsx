@@ -6093,8 +6093,13 @@ function AdminPortal({
                       <span className="tt-lecturer-search__input">
                         <Icon name="search-01" />
                         <input
-                          type="search"
+                          type="text"
                           value={selectedLecturer}
+                          autoComplete="off"
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                          spellCheck={false}
+                          inputMode="search"
                           onFocus={() => setLecturerSuggestionsOpen(true)}
                           onChange={(event) => {
                             setSelectedLecturer(event.target.value);
@@ -6129,6 +6134,11 @@ function AdminPortal({
                               className="tt-lecturer-suggestion"
                               role="option"
                               aria-selected={selectedLecturer === member.name}
+                              onPointerDown={(event) => {
+                                event.preventDefault();
+                                setSelectedLecturer(member.name);
+                                setLecturerSuggestionsOpen(false);
+                              }}
                               onClick={() => {
                                 setSelectedLecturer(member.name);
                                 setLecturerSuggestionsOpen(false);

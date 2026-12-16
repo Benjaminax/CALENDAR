@@ -23,7 +23,11 @@ import { getCourseLevels, getCourseMajorCodes } from "../lib/courseProgrammes";
 import { deriveSessionDistribution } from "../lib/sessionDistribution";
 import { calculateCourseEnrollmentPlan } from "../lib/courseEnrollment";
 import type { StudentPopulationRecord } from "../lib/academicPopulations";
-import { getCourseLecturerForGroup, isLecturerAssignedToCourse } from "../lib/lecturerAssignments";
+import {
+  getAssignedLecturers,
+  getCourseLecturerForGroup,
+  isLecturerAssignedToCourse,
+} from "../lib/lecturerAssignments";
 
 interface CourseSpreadsheetManagerProps {
   courses: CourseData[];
@@ -92,6 +96,25 @@ function getGroupLecturerAssignments(
 
   const sharedLecturer = getLecturerNames(faculty).slice(0, 1);
   return { "Group A": sharedLecturer, "Group B": sharedLecturer };
+}
+
+function getCourseLecturerSummary(course: CourseData) {
+  const hasGroupAssignments = Object.values(course.groupLecturers ?? {}).some((names) =>
+    names?.some(Boolean),
+  );
+  if (hasGroupAssignments) {
+    return (["Group A", "Group B"] as const)
+      .map(
+        (group) =>
+          `${group.replace("Group ", "")}: ${course.groupLecturers?.[group]?.join(", ") || "Unassigned"}`,
+      )
+      .join(" · ");
+  }
+
+  const lecturers = getAssignedLecturers(course).filter(
+    (name) => name.trim().toLowerCase() !== "unassigned",
+  );
+  return lecturers.length > 0 ? lecturers.join("; ") : "Unassigned";
 }
 
 function getSelectedCourseMajors(
@@ -444,10 +467,10 @@ function CourseNameSearchPicker({
             <button
               key={getCourseRowKey(c, index)}
               type="button"
-              onMouseDown={(e) => {
+              onPointerDown={(e) => {
                 e.preventDefault();
-                addCourseName(c.title);
               }}
+              onClick={() => addCourseName(c.title)}
               style={{
                 width: "100%",
                 textAlign: "left",
@@ -792,22 +815,40 @@ export default function CourseSpreadsheetManager({
   ) => {
     const isLecturerAssignment = field === "faculty" || field === "groupLecturers";
 
-    if (isLecturerAssignment) {
+    if (isLecturerAssignment || field === "title") {
       const course = courses.find((item) => item.code === code);
       if (!course) return;
 
-      const nextCourse: CourseData = {
-        ...course,
-        ...(field === "faculty"
-          ? { faculty: String(value), groupLecturers: {} }
-          : { faculty: "Unassigned", groupLecturers: value as CourseData["groupLecturers"] }),
-      };
+      const nextCourse: CourseData =
+        field === "title"
+          ? course
+          : {
+              ...course,
+              ...(field === "faculty"
+                ? { faculty: String(value), groupLecturers: {} }
+                : {
+                    faculty: "Unassigned",
+                    groupLecturers: value as CourseData["groupLecturers"],
+                  }),
+            };
       const courseCode = course.code.toUpperCase().replace(/[^A-Z0-9]/g, "");
 
       const assignmentUpdated = setEvents((previousEvents) =>
         previousEvents.map((event) => {
           const eventCode = event.code.toUpperCase().replace(/[^A-Z0-9]/g, "");
           if (eventCode !== courseCode) return event;
+
+          if (field === "title") {
+            const oldTitle = course.title.replace(/\s*\(Elective\)$/i, "");
+            const titleIndex = event.title.toLowerCase().indexOf(oldTitle.toLowerCase());
+            return {
+              ...event,
+              title:
+                titleIndex < 0
+                  ? event.title
+                  : `${event.title.slice(0, titleIndex)}${String(value).replace(/\s*\(Elective\)$/i, "")}${event.title.slice(titleIndex + oldTitle.length)}`,
+            };
+          }
 
           const group = event.group && event.group !== "All" ? event.group : undefined;
           return {
@@ -1932,7 +1973,7 @@ export default function CourseSpreadsheetManager({
                         <h4 className="course-list-card__title">{c.title}</h4>
                         <div className="course-list-card__meta">
                           <span>
-                            <b>Lecturer:</b> {c.faculty || "Unassigned"}
+                            <b>Lecturer assignment:</b> {getCourseLecturerSummary(c)}
                           </span>
                           <span>
                             <b>Dept:</b> {c.department}
@@ -2364,6 +2405,7 @@ export default function CourseSpreadsheetManager({
               filteredLecturers.map((m) => {
                 const isEditing = editingLecturerId === m.id;
                 const unavailStr = formatUnavailabilityString(m.unavailability);
+                const assignedCourseNames = getLecturerCourseNames(m);
                 return (
                   <article
                     key={m.id}
@@ -2382,6 +2424,10 @@ export default function CourseSpreadsheetManager({
                               Unavailable: {unavailStr}
                             </span>
                           )}
+                          <span className="course-pill">
+                            {assignedCourseNames.length}{" "}
+                            {assignedCourseNames.length === 1 ? "course" : "courses"} assigned
+                          </span>
                           {pendingImport &&
                             createPortal(
                               <div
@@ -2484,8 +2530,8 @@ export default function CourseSpreadsheetManager({
                           </span>
                           <span>
                             <b>Courses Handled:</b>{" "}
-                            {getLecturerCourseNames(m).length > 0
-                              ? getLecturerCourseNames(m).join("; ")
+                            {assignedCourseNames.length > 0
+                              ? assignedCourseNames.join("; ")
                               : "—"}
                           </span>
                         </div>
@@ -2510,54 +2556,64 @@ export default function CourseSpreadsheetManager({
                     </div>
 
                     {isEditing && (
-                      <div className="course-list-edit-grid">
-                        <label>
-                          <span>Lecturer Name</span>
-                          <input
-                            type="text"
-                            value={m.name}
-                            onChange={(e) => handleUpdateLecturer(m.id, "name", e.target.value)}
-                          />
-                        </label>
-                        <label>
-                          <span>Department</span>
-                          <select
-                            value={m.department}
-                            onChange={(e) =>
-                              handleUpdateLecturer(m.id, "department", e.target.value)
-                            }
-                          >
-                            {departmentOptions.map((dept) => (
-                              <option key={dept} value={dept}>
-                                {dept}
-                              </option>
-                            ))}
-                            {!departmentOptions.includes(m.department) && (
-                              <option value={m.department}>{m.department}</option>
-                            )}
-                          </select>
-                        </label>
-                        <label>
-                          <span>Email</span>
-                          <input
-                            type="text"
-                            value={m.email}
-                            onChange={(e) => handleUpdateLecturer(m.id, "email", e.target.value)}
-                          />
-                        </label>
-                        <div style={{ display: "grid", gap: "4px" }}>
-                          <span style={{ fontSize: "11px", fontWeight: 700, color: "#52525b" }}>
-                            Courses Handled (Search by Course Name)
-                          </span>
-                          <CourseNameSearchPicker
-                            selectedNames={getLecturerCourseNames(m)}
-                            allCourses={courses}
-                            onChange={(nextNames) =>
-                              handleUpdateLecturerCourseList(m.id, nextNames)
-                            }
-                          />
+                      <section className="lecturer-edit-panel">
+                        <div className="lecturer-edit-panel__heading">
+                          <strong>Lecturer details</strong>
+                          <span>Update profile details and manage course assignments.</span>
                         </div>
-                      </div>
+                        <div className="lecturer-edit-panel__grid">
+                          <label>
+                            <span>Lecturer name</span>
+                            <input
+                              type="text"
+                              value={m.name}
+                              onChange={(e) => handleUpdateLecturer(m.id, "name", e.target.value)}
+                            />
+                          </label>
+                          <label>
+                            <span>Department</span>
+                            <select
+                              value={m.department}
+                              onChange={(e) =>
+                                handleUpdateLecturer(m.id, "department", e.target.value)
+                              }
+                            >
+                              {departmentOptions.map((dept) => (
+                                <option key={dept} value={dept}>
+                                  {dept}
+                                </option>
+                              ))}
+                              {!departmentOptions.includes(m.department) && (
+                                <option value={m.department}>{m.department}</option>
+                              )}
+                            </select>
+                          </label>
+                          <label>
+                            <span>Email</span>
+                            <input
+                              type="email"
+                              value={m.email}
+                              onChange={(e) => handleUpdateLecturer(m.id, "email", e.target.value)}
+                            />
+                          </label>
+                          <div className="lecturer-course-assignment">
+                            <div className="lecturer-course-assignment__heading">
+                              <strong>Assigned courses</strong>
+                              <span>
+                                {assignedCourseNames.length} currently linked to this lecturer.
+                                Changes also update the course and timetable.
+                              </span>
+                            </div>
+                            <CourseNameSearchPicker
+                              selectedNames={assignedCourseNames}
+                              allCourses={courses}
+                              onChange={(nextNames) =>
+                                handleUpdateLecturerCourseList(m.id, nextNames)
+                              }
+                            />
+                          </div>
+                        </div>
+                      </section>
                     )}
                   </article>
                 );

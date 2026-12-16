@@ -2488,6 +2488,7 @@ button:disabled {
 .tt-lecturer-search__input input {
   width: 100%;
   min-width: 0;
+  min-height: 42px;
   padding: 0;
   border: 0;
   outline: 0;
@@ -2497,12 +2498,14 @@ button:disabled {
 }
 .tt-lecturer-suggestions {
   position: absolute;
-  z-index: 20;
+  z-index: 120;
   top: calc(100% + 4px);
   right: 0;
   left: 0;
   max-height: 260px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding: 4px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -7502,6 +7505,78 @@ button:disabled {
   flex-shrink: 0;
 }
 
+.lecturer-edit-panel {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 16px;
+  border: 1px solid #e4e4e7;
+  border-radius: 12px;
+  background: #fafafa;
+}
+
+.lecturer-edit-panel__heading,
+.lecturer-course-assignment__heading {
+  display: grid;
+  gap: 3px;
+}
+
+.lecturer-edit-panel__heading strong,
+.lecturer-course-assignment__heading strong {
+  color: #18181b;
+  font-size: 13px;
+}
+
+.lecturer-edit-panel__heading span,
+.lecturer-course-assignment__heading span {
+  color: #71717a;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.lecturer-edit-panel__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 12px;
+}
+
+.lecturer-edit-panel__grid > label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  color: #52525b;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.lecturer-edit-panel__grid input,
+.lecturer-edit-panel__grid select {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid #d4d4d8;
+  border-radius: 7px;
+  background: #fff;
+  color: #18181b;
+  font-size: 13px;
+}
+
+.lecturer-course-assignment {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 12px;
+  border-top: 1px solid #e4e4e7;
+}
+
+.lecturer-course-assignment input {
+  min-height: 44px;
+  font-weight: 400;
+}
+
 .course-list-edit {
   margin-top: 14px;
   padding-top: 14px;
@@ -7736,6 +7811,10 @@ button:disabled {
   .course-list-edit__grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+  .lecturer-edit-panel__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 640px) {
@@ -7753,6 +7832,18 @@ button:disabled {
 
   .course-list-edit__grid {
     grid-template-columns: 1fr;
+  }
+
+  .lecturer-edit-panel {
+    padding: 12px;
+  }
+
+  .lecturer-edit-panel__grid {
+    grid-template-columns: 1fr;
+  }
+
+  .lecturer-course-assignment {
+    grid-column: auto;
   }
 }
 
