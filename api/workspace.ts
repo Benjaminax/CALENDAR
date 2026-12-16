@@ -14,6 +14,7 @@ try {
 
 const DB_NAME = process.env.MONGODB_DB || "Academic-City-Calender";
 const WORKSPACE_SNAPSHOTS = "workspace_snapshots";
+const SPREADSHEET_HISTORY_COLLECTION = "spreadsheet_history";
 const VALID_COLLECTIONS = ["courses", "faculty", "rooms", "events", "settings"] as const;
 type WorkspaceCollection = (typeof VALID_COLLECTIONS)[number];
 type WorkspaceSnapshot = Document & {
@@ -24,6 +25,14 @@ type WorkspaceSnapshot = Document & {
 export type WorkspaceRole = "Student" | "Teacher" | "Admin";
 export type WorkspaceIdentity = { email: string; role: WorkspaceRole };
 type WorkspacePortalRole = Exclude<WorkspaceRole, "Student">;
+type PersistedSpreadsheetHistoryEntry = {
+  id: string;
+  key: "courses" | "lecturers" | "rooms";
+  fileName: string;
+  uploadedAt: string;
+  rowCount: number;
+  data: Record<string, unknown>[];
+};
 
 export class WorkspaceAuthError extends Error {
   readonly status: number;
@@ -97,10 +106,7 @@ async function getRoleForEmail(
   client: MongoClient,
   requestedRole?: WorkspacePortalRole,
 ): Promise<WorkspaceRole> {
-  const admins = getAdminEmails(
-    process.env.ADMIN_EMAILS,
-    process.env.ADMIN_EMAILS_ADDITIONAL,
-  );
+  const admins = getAdminEmails(process.env.ADMIN_EMAILS, process.env.ADMIN_EMAILS_ADDITIONAL);
   const isAdmin = admins.has(email);
   if (requestedRole === "Admin" || (!requestedRole && isAdmin)) {
     return resolveWorkspaceRole(isAdmin, false, requestedRole);
@@ -182,9 +188,37 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+export function validateSpreadsheetHistoryEntry(
+  value: unknown,
+): PersistedSpreadsheetHistoryEntry | null {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== "string" ||
+    !value.id.trim() ||
+    value.id.length > 200 ||
+    (value.key !== "courses" && value.key !== "lecturers" && value.key !== "rooms") ||
+    typeof value.fileName !== "string" ||
+    !value.fileName.trim() ||
+    value.fileName.length > 500 ||
+    typeof value.uploadedAt !== "string" ||
+    !Number.isFinite(Date.parse(value.uploadedAt)) ||
+    !Number.isSafeInteger(value.rowCount) ||
+    (value.rowCount as number) < 0 ||
+    !Array.isArray(value.data) ||
+    value.data.length > 50000 ||
+    !value.data.every(isRecord) ||
+    value.rowCount !== value.data.length
+  ) {
+    return null;
+  }
+  return value as unknown as PersistedSpreadsheetHistoryEntry;
+}
+
 function pickRecordFields(value: unknown, fields: string[]): unknown {
   if (!isRecord(value)) return value;
-  return Object.fromEntries(fields.flatMap((field) => (field in value ? [[field, value[field]]] : [])));
+  return Object.fromEntries(
+    fields.flatMap((field) => (field in value ? [[field, value[field]]] : [])),
+  );
 }
 
 function pickRecordArrayFields(value: unknown, fields: string[]): unknown {
@@ -252,35 +286,32 @@ export function sanitizePublicStudentWorkspace(data: {
       ]);
     }
     if (Array.isArray(data.settings.trackElectiveCourses)) {
-      settings.trackElectiveCourses = pickRecordArrayFields(
-        data.settings.trackElectiveCourses,
-        [
-          "code",
-          "title",
-          "department",
-          "academicFaculty",
-          "semester",
-          "isCore",
-          "level",
-          "levels",
-          "cohort",
-          "universal",
-          "programmes",
-          "credits",
-          "lectureHours",
-          "labHours",
-          "weeklySessionHours",
-          "electiveTrack",
-          "electiveMajor",
-          "electiveSemester",
-          "enrollment",
-          "faculty",
-          "requiresSplit",
-          "roomRequirement",
-          "groupLecturers",
-          "prerequisites",
-        ],
-      );
+      settings.trackElectiveCourses = pickRecordArrayFields(data.settings.trackElectiveCourses, [
+        "code",
+        "title",
+        "department",
+        "academicFaculty",
+        "semester",
+        "isCore",
+        "level",
+        "levels",
+        "cohort",
+        "universal",
+        "programmes",
+        "credits",
+        "lectureHours",
+        "labHours",
+        "weeklySessionHours",
+        "electiveTrack",
+        "electiveMajor",
+        "electiveSemester",
+        "enrollment",
+        "faculty",
+        "requiresSplit",
+        "roomRequirement",
+        "groupLecturers",
+        "prerequisites",
+      ]);
     }
   }
 
@@ -516,7 +547,7 @@ export function mergeTeacherUnavailability(
       : submittedMatches[0].confirmed;
   const confirmedAt =
     submittedMatches[0].confirmedAt === undefined
-      ? savedMember.confirmedAt ?? null
+      ? (savedMember.confirmedAt ?? null)
       : submittedMatches[0].confirmedAt;
   const saturdayOptIn =
     submittedMatches[0].saturdayOptIn === undefined
@@ -578,9 +609,7 @@ export function mergeTeacherUnavailability(
 function eventIncludesLecturer(event: Record<string, unknown>, lecturerName: string): boolean {
   if (typeof event.person !== "string") return false;
   const normalizedName = lecturerName.trim().toLowerCase();
-  return event.person
-    .split(/[;,]/)
-    .some((name) => name.trim().toLowerCase() === normalizedName);
+  return event.person.split(/[;,]/).some((name) => name.trim().toLowerCase() === normalizedName);
 }
 
 function isTimetableConflictEvent(value: unknown): value is TimetableConflictEvent {
@@ -594,8 +623,7 @@ function isTimetableConflictEvent(value: unknown): value is TimetableConflictEve
   ) {
     return false;
   }
-  const isOptionalString = (field: unknown) =>
-    field === undefined || typeof field === "string";
+  const isOptionalString = (field: unknown) => field === undefined || typeof field === "string";
   const isOptionalStringArray = (field: unknown) =>
     field === undefined ||
     (Array.isArray(field) && field.every((item) => typeof item === "string"));
@@ -621,9 +649,7 @@ export function mergeTeacherTimetableEvents(
   submittedEvents: Record<string, unknown>[],
   currentFaculty: unknown[],
   email: string,
-):
-  | { data: unknown[]; changed: boolean }
-  | { error: { status: number; message: string } } {
+): { data: unknown[]; changed: boolean } | { error: { status: number; message: string } } {
   const facultyMatches = currentFaculty
     .filter(isRecord)
     .filter((member) => normalizeEmail(member.email) === email);
@@ -678,7 +704,9 @@ export function mergeTeacherTimetableEvents(
     if (!scheduleChanged) continue;
 
     if (!eventIncludesLecturer(saved, String(facultyMatches[0].name))) {
-      return { error: { status: 403, message: "Lecturers can only reschedule their own classes." } };
+      return {
+        error: { status: 403, message: "Lecturers can only reschedule their own classes." },
+      };
     }
     if (
       !Number.isInteger(submitted.day) ||
@@ -1032,6 +1060,83 @@ export async function handleWorkspaceRequest(
   }
 
   return { status: 405, payload: { error: "Method not allowed." } };
+}
+
+export async function handleSpreadsheetHistoryRequest(
+  method: string,
+  body: unknown,
+  authorization?: string,
+  requestedRole?: unknown,
+): Promise<{ status: number; payload: Record<string, unknown> }> {
+  if (method !== "GET" && method !== "POST") {
+    return { status: 405, payload: { error: "Method not allowed." } };
+  }
+
+  let identity: WorkspaceIdentity;
+  try {
+    identity = await resolveWorkspaceRequestIdentity(method, authorization, requestedRole);
+  } catch (error) {
+    if (error instanceof WorkspaceAuthError) {
+      return { status: error.status, payload: { error: error.message } };
+    }
+    throw error;
+  }
+  if (identity.role !== "Admin") {
+    return {
+      status: 403,
+      payload: { error: "Only administrators can access spreadsheet history." },
+    };
+  }
+
+  const clientPromise = getMongoClient();
+  if (!clientPromise) {
+    return { status: 503, payload: { error: "The workspace database is not configured." } };
+  }
+  const client = await clientPromise;
+  const db = client.db(DB_NAME);
+  const history = db.collection<Document & { _id: string }>(SPREADSHEET_HISTORY_COLLECTION);
+
+  if (method === "GET") {
+    const settingsSnapshot = await db
+      .collection<WorkspaceSnapshot>(WORKSPACE_SNAPSHOTS)
+      .findOne({ _id: "settings" });
+    const legacySettings =
+      settingsSnapshot?.data ??
+      (await db.collection("settings").findOne({}, { projection: { _id: 0 } }));
+    const legacyHistory =
+      isRecord(legacySettings) && Array.isArray(legacySettings.spreadsheetHistory)
+        ? legacySettings.spreadsheetHistory
+        : [];
+    for (const candidate of legacyHistory) {
+      const entry = validateSpreadsheetHistoryEntry(candidate);
+      if (!entry) continue;
+      await history.updateOne(
+        { _id: entry.id },
+        { $setOnInsert: { ...entry, _id: entry.id } },
+        { upsert: true },
+      );
+    }
+
+    const entries = await history
+      .find({ key: { $in: ["courses", "lecturers", "rooms"] } }, { projection: { _id: 0 } })
+      .sort({ uploadedAt: -1 })
+      .toArray();
+    return { status: 200, payload: { entries } };
+  }
+
+  const entry = isRecord(body) ? validateSpreadsheetHistoryEntry(body.entry) : null;
+  if (!entry) {
+    return { status: 400, payload: { error: "Invalid spreadsheet history entry." } };
+  }
+  try {
+    await history.insertOne({ ...entry, _id: entry.id });
+  } catch (error) {
+    if (isRecord(error) && error.code === 11000) {
+      return { status: 200, payload: { ok: true, alreadyArchived: true } };
+    }
+    throw error;
+  }
+  return { status: 201, payload: { ok: true } };
 }
 
 export default async function handler(req: any, res: any) {

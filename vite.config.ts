@@ -544,6 +544,37 @@ function mongoWorkspaceDevPlugin(): Plugin {
           );
         }
       });
+      server.middlewares.use("/api/spreadsheet-history", async (req, res) => {
+        try {
+          const { handleSpreadsheetHistoryRequest } =
+            await server.ssrLoadModule("/api/workspace.ts");
+          let body: unknown = undefined;
+          if (req.method === "POST") {
+            const chunks: Buffer[] = [];
+            for await (const chunk of req) {
+              chunks.push(Buffer.from(chunk));
+            }
+            const raw = Buffer.concat(chunks).toString("utf8");
+            body = raw ? JSON.parse(raw) : {};
+          }
+          const result = await handleSpreadsheetHistoryRequest(
+            req.method || "GET",
+            body,
+            typeof req.headers.authorization === "string" ? req.headers.authorization : undefined,
+            req.headers["x-workspace-role"],
+          );
+          res.statusCode = result.status;
+          res.setHeader("Content-Type", "application/json");
+          res.setHeader("Cache-Control", "no-store");
+          res.end(JSON.stringify(result.payload));
+        } catch (err) {
+          console.error("Dev spreadsheet history API error:", err);
+          res.statusCode = 500;
+          res.setHeader("Content-Type", "application/json");
+          res.setHeader("Cache-Control", "no-store");
+          res.end(JSON.stringify({ error: "Spreadsheet history could not be accessed." }));
+        }
+      });
       server.middlewares.use("/api/auth", async (req, res) => {
         try {
           const { handleAuthRequest } = await server.ssrLoadModule("/api/workspace.ts");
@@ -554,9 +585,7 @@ function mongoWorkspaceDevPlugin(): Plugin {
           const raw = Buffer.concat(chunks).toString("utf8");
           const body: unknown = raw ? JSON.parse(raw) : {};
           const portalRole =
-            body && typeof body === "object" && "portalRole" in body
-              ? body.portalRole
-              : undefined;
+            body && typeof body === "object" && "portalRole" in body ? body.portalRole : undefined;
           const result = await handleAuthRequest(
             req.method || "GET",
             typeof req.headers.authorization === "string" ? req.headers.authorization : undefined,

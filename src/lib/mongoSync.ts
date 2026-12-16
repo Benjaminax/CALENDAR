@@ -40,6 +40,7 @@ export type UploadedSpreadsheetsState = Partial<
 export interface CloudWorkspacePayload {
   configured: boolean;
   database?: string;
+  spreadsheetHistory?: SpreadsheetHistoryEntry[];
   courses?: CourseData[];
   faculty?: FacultyMember[];
   rooms?: RoomFacility[];
@@ -137,12 +138,22 @@ export async function fetchWorkspaceFromCloud(
         ...(portalRole ? { "X-Workspace-Role": portalRole } : {}),
       }
     : {};
-  const response = await fetch("/api/workspace", {
+  const workspaceRequest = fetch("/api/workspace", {
     method: "GET",
     headers,
     cache: "no-store",
     signal,
   });
+  const historyRequest =
+    accessToken && portalRole === "Admin"
+      ? fetch("/api/spreadsheet-history", {
+          method: "GET",
+          headers,
+          cache: "no-store",
+          signal,
+        })
+      : null;
+  const [response, historyResponse] = await Promise.all([workspaceRequest, historyRequest]);
   if (response.status === 401 && accessToken) notifyAuthExpired();
   if (!response.ok) {
     const payload = (await response.json().catch(() => ({}))) as { error?: unknown };
@@ -154,6 +165,21 @@ export async function fetchWorkspaceFromCloud(
   }
 
   const payload = (await response.json()) as CloudWorkspacePayload;
+  if (historyResponse) {
+    if (historyResponse.status === 401) notifyAuthExpired();
+    if (!historyResponse.ok) {
+      const historyError = (await historyResponse.json().catch(() => ({}))) as { error?: unknown };
+      throw new Error(
+        typeof historyError.error === "string"
+          ? historyError.error
+          : `Spreadsheet history request failed with status ${historyResponse.status}.`,
+      );
+    }
+    const historyPayload = (await historyResponse.json()) as {
+      entries?: SpreadsheetHistoryEntry[];
+    };
+    payload.spreadsheetHistory = historyPayload.entries ?? [];
+  }
   if (!payload.configured) {
     throw new Error("The workspace database is not configured.");
   }
@@ -165,6 +191,31 @@ export async function fetchWorkspaceFromCloud(
         : 0;
   }
   return payload;
+}
+
+export async function appendSpreadsheetHistoryToCloud(
+  accessToken: string,
+  entry: SpreadsheetHistoryEntry,
+): Promise<void> {
+  const response = await fetch("/api/spreadsheet-history", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${accessToken}`,
+      "X-Workspace-Role": "Admin",
+    },
+    body: JSON.stringify({ entry }),
+    cache: "no-store",
+  });
+  if (response.status === 401) notifyAuthExpired();
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => ({}))) as { error?: unknown };
+    throw new Error(
+      typeof payload.error === "string"
+        ? payload.error
+        : `Could not preserve spreadsheet history (status ${response.status}).`,
+    );
+  }
 }
 
 export function saveCollectionToCloud(

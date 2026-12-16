@@ -569,7 +569,9 @@ button:disabled {
   text-align: left;
   color: inherit;
   font: inherit;
-  transition: opacity 0.15s ease, transform 0.1s ease;
+  transition:
+    opacity 0.15s ease,
+    transform 0.1s ease;
 }
 .portal-brand-btn:hover {
   opacity: 0.85;
@@ -4622,7 +4624,6 @@ button:disabled {
 }
 
 @media (max-width: 600px) {
-
   .portal-content {
     padding: 28px 12px 104px;
   }
@@ -4949,7 +4950,9 @@ button:disabled {
   width: 100%;
   background: #000000;
   border-radius: 2px;
-  transition: transform 0.25s ease, opacity 0.25s ease;
+  transition:
+    transform 0.25s ease,
+    opacity 0.25s ease;
 }
 
 .hamburger-lines.is-active .hamburger-line:nth-child(1) {
@@ -5122,7 +5125,9 @@ button:disabled {
   font-size: 13.5px;
   font-weight: 600;
   cursor: pointer;
-  transition: background 0.15s, color 0.15s;
+  transition:
+    background 0.15s,
+    color 0.15s;
   position: relative;
   text-align: left;
 }
@@ -5185,7 +5190,9 @@ button:disabled {
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
 }
 
 .mobile-drawer-signout-btn:hover {
@@ -5251,7 +5258,9 @@ button:disabled {
     font-weight: 600;
     border-radius: 8px;
     cursor: pointer;
-    transition: background 0.15s, color 0.15s;
+    transition:
+      background 0.15s,
+      color 0.15s;
     font-family: inherit;
   }
 
@@ -5742,7 +5751,9 @@ button:disabled {
   background: #fafafa;
   color: #111111;
   outline: none;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
 }
 
 .spreadsheet-search:focus {
@@ -6246,7 +6257,9 @@ button:disabled {
 .rollover-modal-dialog {
   background: #ffffff;
   border-radius: 16px;
-  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25), 0 0 0 1px rgba(0, 0, 0, 0.06);
+  box-shadow:
+    0 25px 50px -12px rgba(0, 0, 0, 0.25),
+    0 0 0 1px rgba(0, 0, 0, 0.06);
   width: 100%;
   max-width: 650px;
   display: flex;
@@ -6967,12 +6980,54 @@ button:disabled {
   -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--border);
   border-radius: 16px;
-  padding: 20px;
+  padding: 0;
   display: flex;
   flex-direction: column;
+  justify-content: flex-start;
+  gap: 0;
+  overflow: hidden;
+  transition:
+    border-color 0.2s var(--ease),
+    box-shadow 0.2s var(--ease),
+    transform 0.2s var(--ease);
+}
+
+.settings-upload-card-summary {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.settings-upload-card-summary::-webkit-details-marker {
+  display: none;
+}
+
+.settings-upload-card-summary::after {
+  content: "+";
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 20px;
+  line-height: 1;
+}
+
+.settings-upload-card[open] > .settings-upload-card-summary::after {
+  content: "−";
+}
+
+.settings-upload-card-summary:focus-visible {
+  outline: 2px solid #111;
+  outline-offset: -3px;
+}
+
+.settings-upload-card-content {
+  display: flex;
+  flex-direction: column;
   gap: 14px;
-  transition: border-color 0.2s var(--ease), box-shadow 0.2s var(--ease), transform 0.2s var(--ease);
+  padding: 0 20px 20px;
 }
 
 .settings-upload-card:hover {
@@ -7016,6 +7071,14 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 3px;
+  min-width: 0;
+}
+
+.upload-card-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
 }
 
 .upload-card-title {
@@ -7074,7 +7137,10 @@ button:disabled {
   font-weight: 500;
   color: var(--muted);
   cursor: pointer;
-  transition: border-color 0.2s var(--ease), background-color 0.2s var(--ease), color 0.2s var(--ease);
+  transition:
+    border-color 0.2s var(--ease),
+    background-color 0.2s var(--ease),
+    color 0.2s var(--ease);
 }
 
 .upload-dropzone:hover {
@@ -7103,7 +7169,9 @@ button:disabled {
   color: #000;
   font-size: 12px;
   font-weight: 600;
-  transition: background-color 0.15s var(--ease), border-color 0.15s var(--ease);
+  transition:
+    background-color 0.15s var(--ease),
+    border-color 0.15s var(--ease);
 }
 
 .upload-btn:hover:not(:disabled) {
@@ -7175,16 +7243,20 @@ button:disabled {
 }
 
 .upload-history {
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  padding: 8px 11px;
+  border-top: 1px solid #e2e8f0;
+  padding-top: 12px;
   color: #334155;
   font-size: 12px;
 }
 
-.upload-history summary {
-  cursor: pointer;
+.upload-history h5 {
+  margin: 0;
   font-weight: 600;
+}
+
+.upload-history-empty {
+  margin: 8px 0 0;
+  color: #64748b;
 }
 
 .upload-history ul {
@@ -7275,9 +7347,6 @@ button:disabled {
   cursor: not-allowed;
   opacity: 0.5;
 }
-
-
-
 
 /* ==========================================================================
    ADMIN PORTAL RESPONSIVE RULES (HALF-VIEW <= 1024px & MOBILE <= 640px)
@@ -7407,7 +7476,15 @@ button:disabled {
   }
 
   .settings-upload-card {
-    padding: 16px;
+    padding: 0;
+  }
+
+  .settings-upload-card-summary {
+    padding: 14px;
+  }
+
+  .settings-upload-card-content {
+    padding: 0 14px 14px;
   }
 
   .spreadsheet-level-filter {
@@ -7506,24 +7583,38 @@ button:disabled {
   }
 }
 
-@supports (grid-template-columns: 68px repeat(4, round(nearest, calc((100% - 73px) / 5), 1px)) minmax(0, 1fr)) {
+@supports (
+  grid-template-columns: 68px repeat(4, round(nearest, calc((100% - 73px) / 5), 1px)) minmax(0, 1fr)
+) {
   .timetable-grid:not(.has-saturday) {
-    grid-template-columns: 92px repeat(4, round(nearest, calc((100% - 97px) / 5), 1px)) minmax(0, 1fr);
+    grid-template-columns: 92px repeat(4, round(nearest, calc((100% - 97px) / 5), 1px)) minmax(
+        0,
+        1fr
+      );
   }
 
   .timetable-grid.has-saturday {
-    grid-template-columns: 92px repeat(5, round(nearest, calc((100% - 98px) / 6), 1px)) minmax(0, 1fr);
+    grid-template-columns: 92px repeat(5, round(nearest, calc((100% - 98px) / 6), 1px)) minmax(
+        0,
+        1fr
+      );
   }
 
   @media (max-width: 1240px) and (min-width: 641px) {
     .timetable-grid:not(.has-saturday),
     .timetable-scroll-wrapper--desktop .timetable-grid:not(.has-saturday) {
-      grid-template-columns: 68px repeat(4, round(nearest, calc((100% - 73px) / 5), 1px)) minmax(0, 1fr);
+      grid-template-columns: 68px repeat(4, round(nearest, calc((100% - 73px) / 5), 1px)) minmax(
+          0,
+          1fr
+        );
     }
 
     .timetable-grid.has-saturday,
     .timetable-scroll-wrapper--desktop .timetable-grid.has-saturday {
-      grid-template-columns: 64px repeat(5, round(nearest, calc((100% - 70px) / 6), 1px)) minmax(0, 1fr);
+      grid-template-columns: 64px repeat(5, round(nearest, calc((100% - 70px) / 6), 1px)) minmax(
+          0,
+          1fr
+        );
     }
   }
 }
@@ -7542,7 +7633,9 @@ button:disabled {
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 14px 16px;
-  transition: border-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+  transition:
+    border-color 0.15s var(--ease),
+    box-shadow 0.15s var(--ease);
 }
 
 .course-list-card:hover {
@@ -7991,7 +8084,9 @@ button:disabled {
   font-weight: 600;
   box-sizing: border-box;
   outline: none;
-  transition: border-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+  transition:
+    border-color 0.15s var(--ease),
+    box-shadow 0.15s var(--ease);
 }
 
 .spreadsheet-filter-input {

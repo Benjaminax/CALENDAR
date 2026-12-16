@@ -10,6 +10,8 @@ import {
   sanitizePublicStudentWorkspace,
   sanitizeWorkspaceSettingsForRole,
   mergeTeacherTimetableEvents,
+  handleSpreadsheetHistoryRequest,
+  validateSpreadsheetHistoryEntry,
   WorkspaceAuthError,
 } from "../api/workspace.ts";
 
@@ -19,27 +21,53 @@ test("additional administrator emails merge with the existing allowlist", () => 
     "BENJAMIN@ACITY.EDU.GH, admin@example.edu",
   );
 
-  assert.deepEqual([...admins], [
-    "admin@example.edu",
-    "owner@example.edu",
-    "benjamin@acity.edu.gh",
-  ]);
+  assert.deepEqual(
+    [...admins],
+    ["admin@example.edu", "owner@example.edu", "benjamin@acity.edu.gh"],
+  );
+});
+
+test("spreadsheet history entries require a valid type and matching record count", () => {
+  const entry = {
+    id: "history-1",
+    key: "courses",
+    fileName: "courses.xlsx",
+    uploadedAt: "2026-12-16T10:00:00.000Z",
+    rowCount: 1,
+    data: [{ code: "CS101" }],
+  };
+
+  assert.equal(validateSpreadsheetHistoryEntry(entry)?.id, "history-1");
+  assert.equal(validateSpreadsheetHistoryEntry({ ...entry, key: "unknown" }), null);
+  assert.equal(validateSpreadsheetHistoryEntry({ ...entry, rowCount: 2 }), null);
+});
+
+test("spreadsheet history reads require an authenticated admin role", async () => {
+  const result = await handleSpreadsheetHistoryRequest("GET", undefined, undefined, "Admin");
+
+  assert.equal(result.status, 401);
 });
 
 test("a dual-role account can select Teacher only when its faculty record matches", () => {
   assert.equal(resolveWorkspaceRole(true, true, "Admin"), "Admin");
   assert.equal(resolveWorkspaceRole(true, true, "Teacher"), "Teacher");
 
-  assert.throws(() => resolveWorkspaceRole(true, false, "Teacher"), (error) => {
-    assert.ok(error instanceof WorkspaceAuthError);
-    assert.equal(error.status, 403);
-    return true;
-  });
-  assert.throws(() => resolveWorkspaceRole(false, true, "Admin"), (error) => {
-    assert.ok(error instanceof WorkspaceAuthError);
-    assert.equal(error.status, 403);
-    return true;
-  });
+  assert.throws(
+    () => resolveWorkspaceRole(true, false, "Teacher"),
+    (error) => {
+      assert.ok(error instanceof WorkspaceAuthError);
+      assert.equal(error.status, 403);
+      return true;
+    },
+  );
+  assert.throws(
+    () => resolveWorkspaceRole(false, true, "Admin"),
+    (error) => {
+      assert.ok(error instanceof WorkspaceAuthError);
+      assert.equal(error.status, 403);
+      return true;
+    },
+  );
 });
 
 test("requires a bearer token before contacting Google", async () => {
@@ -61,14 +89,11 @@ test("allows an unauthenticated student read but still requires authentication f
     assert.equal(error.status, 401);
     return true;
   });
-  await assert.rejects(
-    resolveWorkspaceRequestIdentity("GET", undefined, "Teacher"),
-    (error) => {
-      assert.ok(error instanceof WorkspaceAuthError);
-      assert.equal(error.status, 401);
-      return true;
-    },
-  );
+  await assert.rejects(resolveWorkspaceRequestIdentity("GET", undefined, "Teacher"), (error) => {
+    assert.ok(error instanceof WorkspaceAuthError);
+    assert.equal(error.status, 401);
+    return true;
+  });
 });
 
 test("does not downgrade an invalid bearer token to public student access", async () => {
@@ -119,7 +144,7 @@ test("public student data excludes staff records and administrative fields", () 
           code: "CS",
           name: "Computer Science",
           levels: ["100"],
-          studentCounts: { "100": 48 },
+          studentCounts: { 100: 48 },
         },
       ],
     },
@@ -132,12 +157,8 @@ test("public student data excludes staff records and administrative fields", () 
     academicYear: "2026/27",
     timingTemplate: { startTime: "08:00", periodsPerDay: 9 },
     academicProgrammes: [{ code: "CS", name: "Computer Science", levels: ["100"] }],
-    electiveTracks: [
-      { name: "Networks", major: "CS", semester1: ["CS101"], semester2: ["CS201"] },
-    ],
-    trackElectiveCourses: [
-      { code: "CS101", title: "Networks", credits: 3, enrollment: 30 },
-    ],
+    electiveTracks: [{ name: "Networks", major: "CS", semester1: ["CS101"], semester2: ["CS201"] }],
+    trackElectiveCourses: [{ code: "CS101", title: "Networks", credits: 3, enrollment: 30 }],
   });
 });
 
@@ -323,7 +344,12 @@ test("teacher schedule changes allow opted-in Saturday moves without admin-wide 
 });
 
 test("teacher schedule changes cannot alter another lecturer's class or bypass shared opt-in", () => {
-  const teacher = { id: "one", email: "teacher.one@acity.edu.gh", name: "Teacher One", saturdayOptIn: true };
+  const teacher = {
+    id: "one",
+    email: "teacher.one@acity.edu.gh",
+    name: "Teacher One",
+    saturdayOptIn: true,
+  };
   const otherTeacher = {
     id: "two",
     email: "teacher.two@acity.edu.gh",
@@ -374,9 +400,7 @@ test("teacher schedule changes cannot alter another lecturer's class or bypass s
 });
 
 test("teacher schedule changes reject room conflicts with other classes", () => {
-  const faculty = [
-    { email: "teacher.one@acity.edu.gh", name: "Teacher One", saturdayOptIn: true },
-  ];
+  const faculty = [{ email: "teacher.one@acity.edu.gh", name: "Teacher One", saturdayOptIn: true }];
   const events = [
     {
       id: "event-1",

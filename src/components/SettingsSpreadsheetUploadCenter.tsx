@@ -15,6 +15,7 @@ import {
   formatUnavailabilityString,
 } from "../lib/csvSpreadsheetUtils";
 import { getCourseLevels } from "../lib/courseProgrammes";
+import { appendSpreadsheetHistoryToCloud } from "../lib/mongoSync";
 import ActionConfirmModal from "./ActionConfirmModal";
 import type {
   AutoSaveStatus,
@@ -22,18 +23,7 @@ import type {
   UploadedSpreadsheetsState,
 } from "../lib/mongoSync";
 
-const MAX_SPREADSHEET_HISTORY_PER_TYPE = 10;
-
 type SpreadsheetKey = "courses" | "lecturers" | "rooms";
-type SpreadsheetDataByKey = {
-  courses: CourseData[];
-  lecturers: FacultyMember[];
-  rooms: RoomFacility[];
-};
-
-const createHistoryId = () =>
-  globalThis.crypto?.randomUUID?.() ??
-  `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 interface SettingsSpreadsheetUploadCenterProps {
   courses: CourseData[];
@@ -51,6 +41,7 @@ interface SettingsSpreadsheetUploadCenterProps {
   setUploadedSpreadsheets: React.Dispatch<React.SetStateAction<UploadedSpreadsheetsState>>;
   spreadsheetHistory: SpreadsheetHistoryEntry[];
   setSpreadsheetHistory: React.Dispatch<React.SetStateAction<SpreadsheetHistoryEntry[]>>;
+  accessToken: string | null;
   cloudStatus?: "checking" | "connected" | "local" | "error";
   autoSaveStatus?: AutoSaveStatus;
   onNotify: (message: string, type: "success" | "error" | "info") => void;
@@ -71,6 +62,7 @@ export default function SettingsSpreadsheetUploadCenter({
   setUploadedSpreadsheets,
   spreadsheetHistory,
   setSpreadsheetHistory,
+  accessToken,
   cloudStatus = "local",
   autoSaveStatus = "idle",
   onNotify,
@@ -98,36 +90,8 @@ export default function SettingsSpreadsheetUploadCenter({
     return readSpreadsheetFile(file);
   };
 
-  const saveHistoryEntry = (entry: SpreadsheetHistoryEntry) => {
-    setSpreadsheetHistory((previous) => {
-      const updated = [entry, ...previous.filter((item) => item.id !== entry.id)].sort(
-        (a, b) => b.uploadedAt.localeCompare(a.uploadedAt),
-      );
-      const retainedByType = (key: SpreadsheetKey) =>
-        updated.filter((item) => item.key === key).slice(0, MAX_SPREADSHEET_HISTORY_PER_TYPE);
-      return [
-        ...retainedByType("courses"),
-        ...retainedByType("lecturers"),
-        ...retainedByType("rooms"),
-      ];
-    });
-  };
-
-  const recordSpreadsheetUpload = <K extends SpreadsheetKey>(
-    key: K,
-    fileName: string,
-    rowCount: number,
-    data: SpreadsheetDataByKey[K],
-  ) => {
+  const recordSpreadsheetUpload = (key: SpreadsheetKey, fileName: string, rowCount: number) => {
     const uploadedAt = new Date().toISOString();
-    const entry = {
-      id: createHistoryId(),
-      key,
-      fileName,
-      uploadedAt,
-      rowCount,
-      data,
-    } as SpreadsheetHistoryEntry;
     setUploadedSpreadsheets((prev) => ({
       ...prev,
       [key]: {
@@ -137,13 +101,15 @@ export default function SettingsSpreadsheetUploadCenter({
         rowCount,
       },
     }));
-    saveHistoryEntry(entry);
   };
 
-  const ensureCurrentSnapshot = (key: SpreadsheetKey) => {
+  const archiveCurrentSnapshot = async (key: SpreadsheetKey) => {
     const metadata = uploadedSpreadsheets[key];
+    if (!metadata) return;
+    if (cloudStatus !== "connected" || !accessToken) {
+      throw new Error("Connect to the shared database before replacing this spreadsheet.");
+    }
     if (
-      !metadata ||
       spreadsheetHistory.some(
         (entry) => entry.key === key && entry.uploadedAt === metadata.uploadedAt,
       )
@@ -151,25 +117,27 @@ export default function SettingsSpreadsheetUploadCenter({
       return;
     }
 
-    const common = {
-      id: createHistoryId(),
+    const data = key === "courses" ? courses : key === "lecturers" ? facultyMembers : rooms;
+    const entry = {
+      id: `active-${key}-${metadata.uploadedAt}`,
       key,
       fileName: metadata.fileName,
       uploadedAt: metadata.uploadedAt,
-      rowCount: metadata.rowCount,
-    };
-    if (key === "courses") {
-      saveHistoryEntry({ ...common, key, data: courses });
-    } else if (key === "lecturers") {
-      saveHistoryEntry({ ...common, key, data: facultyMembers });
-    } else {
-      saveHistoryEntry({ ...common, key, data: rooms });
-    }
+      rowCount: data.length,
+      data,
+    } as SpreadsheetHistoryEntry;
+    await appendSpreadsheetHistoryToCloud(accessToken, entry);
+    setSpreadsheetHistory((previous) =>
+      [entry, ...previous.filter((item) => item.id !== entry.id)].sort((a, b) =>
+        b.uploadedAt.localeCompare(a.uploadedAt),
+      ),
+    );
   };
 
   const formatUploadTimestamp = (iso: string) => {
     try {
       return new Date(iso).toLocaleString(undefined, {
+        year: "numeric",
         month: "short",
         day: "numeric",
         hour: "2-digit",
@@ -276,8 +244,8 @@ export default function SettingsSpreadsheetUploadCenter({
   // 1. Upload Course Master Spreadsheet
   const processCourseFileUpload = async (file: File) => {
     setIsUploadingCourses(true);
+    setLastCourseUploadMsg(null);
     try {
-      ensureCurrentSnapshot("courses");
       const rows = await readSpreadsheetRows(file);
       if (rows.length < 2) {
         throw new Error("Spreadsheet must contain a header row and at least 1 course row.");
@@ -290,14 +258,9 @@ export default function SettingsSpreadsheetUploadCenter({
         setFacultyMembers
       ) {
         const facResult = parseLecturersFromSpreadsheetRows(rows, facultyMembers);
-        ensureCurrentSnapshot("lecturers");
+        await archiveCurrentSnapshot("lecturers");
         setFacultyMembers(facResult.mergedFaculty);
-        recordSpreadsheetUpload(
-          "lecturers",
-          file.name,
-          facResult.mergedFaculty.length,
-          facResult.mergedFaculty,
-        );
+        recordSpreadsheetUpload("lecturers", file.name, facResult.mergedFaculty.length);
         const msg = `Processed ${file.name}: ${facResult.addedCount} lecturers added, ${facResult.updatedCount} updated (${facResult.mergedFaculty.length} total).`;
         setLastLecturerUploadMsg(msg);
         onNotify(msg, "success");
@@ -307,28 +270,27 @@ export default function SettingsSpreadsheetUploadCenter({
       }
 
       const result = parseCoursesFromSpreadsheetRows(rows, courses);
+      const lecturerResult =
+        setFacultyMembers && result.extractedLecturers.length > 0
+          ? parseLecturersFromSpreadsheetRows(
+              [
+                ["Teacher Name", "Department"],
+                ...result.extractedLecturers.map((lecturer) => [
+                  lecturer.name,
+                  lecturer.department,
+                ]),
+              ],
+              facultyMembers,
+            )
+          : null;
+      await archiveCurrentSnapshot("courses");
+      if (lecturerResult) await archiveCurrentSnapshot("lecturers");
       setCourses(result.mergedCourses);
-      recordSpreadsheetUpload(
-        "courses",
-        file.name,
-        result.mergedCourses.length,
-        result.mergedCourses,
-      );
+      recordSpreadsheetUpload("courses", file.name, result.mergedCourses.length);
 
-      if (setFacultyMembers && result.extractedLecturers.length > 0) {
-        ensureCurrentSnapshot("lecturers");
-        const facRows = [
-          ["Teacher Name", "Department"],
-          ...result.extractedLecturers.map((l) => [l.name, l.department]),
-        ];
-        const facResult = parseLecturersFromSpreadsheetRows(facRows, facultyMembers);
-        setFacultyMembers(facResult.mergedFaculty);
-        recordSpreadsheetUpload(
-          "lecturers",
-          file.name,
-          facResult.mergedFaculty.length,
-          facResult.mergedFaculty,
-        );
+      if (lecturerResult) {
+        setFacultyMembers?.(lecturerResult.mergedFaculty);
+        recordSpreadsheetUpload("lecturers", file.name, lecturerResult.mergedFaculty.length);
       }
 
       const msg = `Processed ${file.name}: ${result.importedCount} courses added, ${result.updatedCount} updated (${result.mergedCourses.length} total).`;
@@ -356,21 +318,17 @@ export default function SettingsSpreadsheetUploadCenter({
   // 2. Upload Lecturers & Unavailability Spreadsheet
   const processLecturerFileUpload = async (file: File) => {
     setIsUploadingLecturers(true);
+    setLastLecturerUploadMsg(null);
     try {
       const rows = await readSpreadsheetRows(file);
       if (!setFacultyMembers) {
         throw new Error("Lecturer storage handler is not connected.");
       }
 
-      ensureCurrentSnapshot("lecturers");
       const facResult = parseLecturersFromSpreadsheetRows(rows, facultyMembers);
+      await archiveCurrentSnapshot("lecturers");
       setFacultyMembers(facResult.mergedFaculty);
-      recordSpreadsheetUpload(
-        "lecturers",
-        file.name,
-        facResult.mergedFaculty.length,
-        facResult.mergedFaculty,
-      );
+      recordSpreadsheetUpload("lecturers", file.name, facResult.mergedFaculty.length);
       const msg = `Processed ${file.name}: ${facResult.addedCount} lecturers added, ${facResult.updatedCount} updated (${facResult.mergedFaculty.length} total).`;
       setLastLecturerUploadMsg(msg);
       onNotify(msg, "success");
@@ -400,8 +358,8 @@ export default function SettingsSpreadsheetUploadCenter({
   // 3. Upload Classrooms & Specialized Labs Spreadsheet
   const processRoomFileUpload = async (file: File) => {
     setIsUploadingRooms(true);
+    setLastRoomUploadMsg(null);
     try {
-      ensureCurrentSnapshot("rooms");
       const rows = await readSpreadsheetRows(file);
       const res = parseRoomsFromSpreadsheetRows(rows, rooms);
       const maintenanceRoomCodes = new Set(
@@ -410,6 +368,7 @@ export default function SettingsSpreadsheetUploadCenter({
       const assignedEvents = events.filter(
         (event) => !event.onlineMeeting && maintenanceRoomCodes.has(event.room),
       );
+      await archiveCurrentSnapshot("rooms");
       if (assignedEvents.length > 0) {
         const eventsUpdated = setEvents((prev) =>
           prev.map((event) =>
@@ -423,7 +382,7 @@ export default function SettingsSpreadsheetUploadCenter({
         }
       }
       setRooms(res.mergedRooms);
-      recordSpreadsheetUpload("rooms", file.name, res.mergedRooms.length, res.mergedRooms);
+      recordSpreadsheetUpload("rooms", file.name, res.mergedRooms.length);
       const msg = `Processed ${file.name}: ${res.addedCount} classrooms added, ${res.updatedCount} updated (${res.mergedRooms.length} total).${assignedEvents.length > 0 ? ` Cleared ${assignedEvents.length} timetable room assignment(s) for maintenance rooms.` : ""}`;
       setLastRoomUploadMsg(msg);
       onNotify(msg, "success");
@@ -465,7 +424,17 @@ export default function SettingsSpreadsheetUploadCenter({
     else void processRoomFileUpload(file);
   };
 
-  const restoreSpreadsheetVersion = (entry: SpreadsheetHistoryEntry) => {
+  const restoreSpreadsheetVersion = async (entry: SpreadsheetHistoryEntry) => {
+    try {
+      await archiveCurrentSnapshot(entry.key);
+    } catch (error) {
+      onNotify(
+        error instanceof Error ? error.message : "Could not preserve the current spreadsheet.",
+        "error",
+      );
+      return;
+    }
+
     if (entry.key === "courses") {
       setCourses(entry.data);
     } else if (entry.key === "lecturers") {
@@ -553,33 +522,38 @@ export default function SettingsSpreadsheetUploadCenter({
   };
 
   const renderHistory = (key: SpreadsheetKey) => {
-    const entries = spreadsheetHistory.filter((entry) => entry.key === key);
-    if (entries.length === 0) return null;
+    const entries = spreadsheetHistory
+      .filter((entry) => entry.key === key)
+      .sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
 
     return (
-      <details className="upload-history">
-        <summary>Previous versions ({entries.length})</summary>
-        <ul>
-          {entries.map((entry) => (
-            <li key={entry.id}>
-              <div>
-                <strong title={entry.fileName}>{entry.fileName}</strong>
-                <small>
-                  {formatUploadTimestamp(entry.uploadedAt)} · {entry.rowCount} records
-                </small>
-              </div>
-              <div className="upload-history-actions">
-                <button type="button" onClick={() => downloadHistoryVersion(entry)}>
-                  Download
-                </button>
-                <button type="button" onClick={() => setPendingRestore(entry)}>
-                  Restore
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
-      </details>
+      <section className="upload-history" aria-label={`${key} upload history`}>
+        <h5>Upload History</h5>
+        {entries.length === 0 ? (
+          <p className="upload-history-empty">No previous uploads yet.</p>
+        ) : (
+          <ul>
+            {entries.map((entry) => (
+              <li key={entry.id}>
+                <div>
+                  <strong title={entry.fileName}>{entry.fileName}</strong>
+                  <small>
+                    {formatUploadTimestamp(entry.uploadedAt)} · {entry.rowCount} records
+                  </small>
+                </div>
+                <div className="upload-history-actions">
+                  <button type="button" onClick={() => downloadHistoryVersion(entry)}>
+                    Download Spreadsheet
+                  </button>
+                  <button type="button" onClick={() => setPendingRestore(entry)}>
+                    Restore
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     );
   };
 
@@ -694,14 +668,14 @@ export default function SettingsSpreadsheetUploadCenter({
         <h3>Course, Lecturer &amp; Classroom Upload Center</h3>
         <p>
           Upload spreadsheets matching the templates below. Any edits, additions, or deletions made
-          in the UI update live storage and can be exported back to CSV. The 10 most recent uploaded
-          versions for each type are kept in history.
+          in the UI update live storage and can be exported back to CSV. Every previous upload is
+          kept in its own spreadsheet history.
         </p>
       </div>
 
       <div className="settings-upload-cards-grid">
         {/* Card 1: Course Master Spreadsheet */}
-        <div
+        <details
           className={`settings-upload-card ${dragTarget === "courses" ? "is-drag-over" : ""}`}
           onDragOver={(e) => {
             e.preventDefault();
@@ -720,99 +694,112 @@ export default function SettingsSpreadsheetUploadCenter({
             }
           }}
         >
-          <div className="upload-card-top">
+          <summary className="settings-upload-card-summary">
             <div className="upload-card-header">
               <div className="upload-card-icon-box" aria-hidden="true">
                 <i className="hgi-stroke hgi-book-open-01" />
               </div>
               <div className="upload-card-heading-group">
                 <h4 className="upload-card-title">Courses &amp; Semester Curriculum</h4>
-                <span className="upload-card-badge">{courses.length} courses stored</span>
+                <div className="upload-card-badges">
+                  <span className="upload-card-badge">{courses.length} courses stored</span>
+                  {uploadedSpreadsheets.courses && (
+                    <span className="upload-card-badge upload-card-badge--live">
+                      Uploaded Successfully
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
+          </summary>
+
+          <div className="settings-upload-card-content">
             <p className="upload-card-desc">
               Auto-reads Course Code, Name, <strong>Semester</strong>, <strong>Core</strong>,
               selected Levels, Majors, Sections, Split, enrollment, and Teachers.
             </p>
-          </div>
 
-          <input
-            type="file"
-            ref={courseFileInputRef}
-            style={{ display: "none" }}
-            accept=".csv, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel"
-            onChange={handleCourseFileUpload}
-          />
+            <input
+              type="file"
+              ref={courseFileInputRef}
+              style={{ display: "none" }}
+              accept=".csv, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel"
+              onChange={handleCourseFileUpload}
+            />
 
-          <div
-            className="upload-dropzone"
-            onClick={() => courseFileInputRef.current?.click()}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") courseFileInputRef.current?.click();
-            }}
-          >
-            <i className="hgi-stroke hgi-cloud-upload" aria-hidden="true" />
-            <span>
-              {isUploadingCourses ? "Processing spreadsheet..." : "Drop courses .xlsx or .csv here"}
-            </span>
-          </div>
-
-          <div className="upload-card-actions">
-            <button
-              type="button"
-              className="upload-btn upload-btn--primary"
+            <div
+              className="upload-dropzone"
               onClick={() => courseFileInputRef.current?.click()}
-              disabled={isUploadingCourses}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") courseFileInputRef.current?.click();
+              }}
             >
-              {isUploadingCourses
-                ? "Processing..."
-                : uploadedSpreadsheets.courses
-                  ? "Replace Courses"
-                  : "Upload Courses"}
-            </button>
-            {courses.length > 0 && (
+              <i className="hgi-stroke hgi-cloud-upload" aria-hidden="true" />
+              <span>
+                {isUploadingCourses
+                  ? "Processing spreadsheet..."
+                  : "Drop courses .xlsx or .csv here"}
+              </span>
+            </div>
+
+            <div className="upload-card-actions">
+              <button
+                type="button"
+                className="upload-btn upload-btn--primary"
+                onClick={() => courseFileInputRef.current?.click()}
+                disabled={isUploadingCourses}
+              >
+                {isUploadingCourses
+                  ? "Processing..."
+                  : uploadedSpreadsheets.courses
+                    ? "Re-upload"
+                    : "Upload Courses"}
+              </button>
+              {courses.length > 0 && (
+                <button
+                  type="button"
+                  className="upload-btn"
+                  onClick={downloadUploadedCourses}
+                  title="Download stored courses spreadsheet as CSV"
+                >
+                  {uploadedSpreadsheets.courses ? "Download Spreadsheet" : "Download Data"}
+                </button>
+              )}
               <button
                 type="button"
                 className="upload-btn"
-                onClick={downloadUploadedCourses}
-                title="Download stored courses spreadsheet as CSV"
+                onClick={downloadCourseTemplate}
+                title="Download CSV course template"
               >
-                Download
+                Template
               </button>
-            )}
-            <button
-              type="button"
-              className="upload-btn"
-              onClick={downloadCourseTemplate}
-              title="Download CSV course template"
-            >
-              Template
-            </button>
-          </div>
-
-          {uploadedSpreadsheets.courses && (
-            <div className="upload-saved-strip">
-              <div className="upload-saved-row">
-                <strong title={uploadedSpreadsheets.courses.fileName}>
-                  ✓ {uploadedSpreadsheets.courses.fileName}
-                </strong>
-                <span className="upload-saved-db-pill">{dbSyncLabel}</span>
-              </div>
-              <small>
-                Uploaded {formatUploadTimestamp(uploadedSpreadsheets.courses.uploadedAt)} ·{" "}
-                {courses.length} rows in database
-              </small>
             </div>
-          )}
 
-          {renderHistory("courses")}
-          {lastCourseUploadMsg && <div className="upload-success-strip">{lastCourseUploadMsg}</div>}
-        </div>
+            {uploadedSpreadsheets.courses && (
+              <div className="upload-saved-strip">
+                <div className="upload-saved-row">
+                  <strong>✓ Uploaded Successfully</strong>
+                  <span className="upload-saved-db-pill">{dbSyncLabel}</span>
+                </div>
+                <small>
+                  {uploadedSpreadsheets.courses.fileName} · Uploaded{" "}
+                  {formatUploadTimestamp(uploadedSpreadsheets.courses.uploadedAt)} ·{" "}
+                  {courses.length} rows in database
+                </small>
+              </div>
+            )}
+
+            {renderHistory("courses")}
+            {lastCourseUploadMsg && (
+              <div className="upload-success-strip">{lastCourseUploadMsg}</div>
+            )}
+          </div>
+        </details>
 
         {/* Card 2: Lecturers & Unavailability */}
-        <div
+        <details
           className={`settings-upload-card ${dragTarget === "lecturers" ? "is-drag-over" : ""}`}
           onDragOver={(e) => {
             e.preventDefault();
@@ -831,103 +818,114 @@ export default function SettingsSpreadsheetUploadCenter({
             }
           }}
         >
-          <div className="upload-card-top">
+          <summary className="settings-upload-card-summary">
             <div className="upload-card-header">
               <div className="upload-card-icon-box" aria-hidden="true">
                 <i className="hgi-stroke hgi-user-group" />
               </div>
               <div className="upload-card-heading-group">
                 <h4 className="upload-card-title">Lecturers &amp; Unavailable Days</h4>
-                <span className="upload-card-badge">{facultyMembers.length} lecturers stored</span>
+                <div className="upload-card-badges">
+                  <span className="upload-card-badge">
+                    {facultyMembers.length} lecturers stored
+                  </span>
+                  {uploadedSpreadsheets.lecturers && (
+                    <span className="upload-card-badge upload-card-badge--live">
+                      Uploaded Successfully
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
+          </summary>
+
+          <div className="settings-upload-card-content">
             <p className="upload-card-desc">
               Auto-reads Lecturer Name, Department, <strong>Courses Handled</strong>, and{" "}
               <strong>Unavailable Days / Slots</strong> for clash-free scheduling.
             </p>
-          </div>
 
-          <input
-            type="file"
-            ref={lecturerFileInputRef}
-            style={{ display: "none" }}
-            accept=".csv, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel"
-            onChange={handleLecturerFileUpload}
-          />
+            <input
+              type="file"
+              ref={lecturerFileInputRef}
+              style={{ display: "none" }}
+              accept=".csv, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel"
+              onChange={handleLecturerFileUpload}
+            />
 
-          <div
-            className="upload-dropzone"
-            onClick={() => lecturerFileInputRef.current?.click()}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") lecturerFileInputRef.current?.click();
-            }}
-          >
-            <i className="hgi-stroke hgi-cloud-upload" aria-hidden="true" />
-            <span>
-              {isUploadingLecturers
-                ? "Processing lecturers..."
-                : "Drop lecturers .xlsx or .csv here"}
-            </span>
-          </div>
-
-          <div className="upload-card-actions">
-            <button
-              type="button"
-              className="upload-btn upload-btn--primary"
+            <div
+              className="upload-dropzone"
               onClick={() => lecturerFileInputRef.current?.click()}
-              disabled={isUploadingLecturers}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") lecturerFileInputRef.current?.click();
+              }}
             >
-              {isUploadingLecturers
-                ? "Processing..."
-                : uploadedSpreadsheets.lecturers
-                  ? "Replace Lecturers"
-                  : "Upload Lecturers"}
-            </button>
-            {facultyMembers.length > 0 && (
+              <i className="hgi-stroke hgi-cloud-upload" aria-hidden="true" />
+              <span>
+                {isUploadingLecturers
+                  ? "Processing lecturers..."
+                  : "Drop lecturers .xlsx or .csv here"}
+              </span>
+            </div>
+
+            <div className="upload-card-actions">
+              <button
+                type="button"
+                className="upload-btn upload-btn--primary"
+                onClick={() => lecturerFileInputRef.current?.click()}
+                disabled={isUploadingLecturers}
+              >
+                {isUploadingLecturers
+                  ? "Processing..."
+                  : uploadedSpreadsheets.lecturers
+                    ? "Re-upload"
+                    : "Upload Lecturers"}
+              </button>
+              {facultyMembers.length > 0 && (
+                <button
+                  type="button"
+                  className="upload-btn"
+                  onClick={downloadUploadedLecturers}
+                  title="Download stored lecturers spreadsheet as CSV"
+                >
+                  {uploadedSpreadsheets.lecturers ? "Download Spreadsheet" : "Download Data"}
+                </button>
+              )}
               <button
                 type="button"
                 className="upload-btn"
-                onClick={downloadUploadedLecturers}
-                title="Download stored lecturers spreadsheet as CSV"
+                onClick={downloadLecturerTemplate}
+                title="Download CSV lecturer template"
               >
-                Download
+                Template
               </button>
-            )}
-            <button
-              type="button"
-              className="upload-btn"
-              onClick={downloadLecturerTemplate}
-              title="Download CSV lecturer template"
-            >
-              Template
-            </button>
-          </div>
-
-          {uploadedSpreadsheets.lecturers && (
-            <div className="upload-saved-strip">
-              <div className="upload-saved-row">
-                <strong title={uploadedSpreadsheets.lecturers.fileName}>
-                  ✓ {uploadedSpreadsheets.lecturers.fileName}
-                </strong>
-                <span className="upload-saved-db-pill">{dbSyncLabel}</span>
-              </div>
-              <small>
-                Uploaded {formatUploadTimestamp(uploadedSpreadsheets.lecturers.uploadedAt)} ·{" "}
-                {facultyMembers.length} rows in database
-              </small>
             </div>
-          )}
 
-          {renderHistory("lecturers")}
-          {lastLecturerUploadMsg && (
-            <div className="upload-success-strip">{lastLecturerUploadMsg}</div>
-          )}
-        </div>
+            {uploadedSpreadsheets.lecturers && (
+              <div className="upload-saved-strip">
+                <div className="upload-saved-row">
+                  <strong>✓ Uploaded Successfully</strong>
+                  <span className="upload-saved-db-pill">{dbSyncLabel}</span>
+                </div>
+                <small>
+                  {uploadedSpreadsheets.lecturers.fileName} · Uploaded{" "}
+                  {formatUploadTimestamp(uploadedSpreadsheets.lecturers.uploadedAt)} ·{" "}
+                  {facultyMembers.length} rows in database
+                </small>
+              </div>
+            )}
+
+            {renderHistory("lecturers")}
+            {lastLecturerUploadMsg && (
+              <div className="upload-success-strip">{lastLecturerUploadMsg}</div>
+            )}
+          </div>
+        </details>
 
         {/* Card 3: Classrooms & Specialized Labs */}
-        <div
+        <details
           className={`settings-upload-card ${dragTarget === "rooms" ? "is-drag-over" : ""}`}
           onDragOver={(e) => {
             e.preventDefault();
@@ -946,96 +944,105 @@ export default function SettingsSpreadsheetUploadCenter({
             }
           }}
         >
-          <div className="upload-card-top">
+          <summary className="settings-upload-card-summary">
             <div className="upload-card-header">
               <div className="upload-card-icon-box" aria-hidden="true">
                 <i className="hgi-stroke hgi-building-03" />
               </div>
               <div className="upload-card-heading-group">
                 <h4 className="upload-card-title">Classrooms &amp; Specialized Labs</h4>
-                <span className="upload-card-badge">{rooms.length} rooms stored</span>
+                <div className="upload-card-badges">
+                  <span className="upload-card-badge">{rooms.length} rooms stored</span>
+                  {uploadedSpreadsheets.rooms && (
+                    <span className="upload-card-badge upload-card-badge--live">
+                      Uploaded Successfully
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
+          </summary>
+
+          <div className="settings-upload-card-content">
             <p className="upload-card-desc">
               Auto-reads Room Name, <strong>Size (Capacity)</strong>,{" "}
               <strong>Specialized (Yes/No)</strong>, and <strong>Specialized For</strong>.
             </p>
-          </div>
 
-          <input
-            type="file"
-            ref={roomFileInputRef}
-            style={{ display: "none" }}
-            accept=".csv, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel"
-            onChange={handleRoomFileUpload}
-          />
+            <input
+              type="file"
+              ref={roomFileInputRef}
+              style={{ display: "none" }}
+              accept=".csv, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel"
+              onChange={handleRoomFileUpload}
+            />
 
-          <div
-            className="upload-dropzone"
-            onClick={() => roomFileInputRef.current?.click()}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") roomFileInputRef.current?.click();
-            }}
-          >
-            <i className="hgi-stroke hgi-cloud-upload" aria-hidden="true" />
-            <span>
-              {isUploadingRooms ? "Processing rooms..." : "Drop classrooms .xlsx or .csv here"}
-            </span>
-          </div>
-
-          <div className="upload-card-actions">
-            <button
-              type="button"
-              className="upload-btn upload-btn--primary"
+            <div
+              className="upload-dropzone"
               onClick={() => roomFileInputRef.current?.click()}
-              disabled={isUploadingRooms}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") roomFileInputRef.current?.click();
+              }}
             >
-              {isUploadingRooms
-                ? "Processing..."
-                : uploadedSpreadsheets.rooms
-                  ? "Replace Rooms"
-                  : "Upload Rooms"}
-            </button>
-            {rooms.length > 0 && (
+              <i className="hgi-stroke hgi-cloud-upload" aria-hidden="true" />
+              <span>
+                {isUploadingRooms ? "Processing rooms..." : "Drop classrooms .xlsx or .csv here"}
+              </span>
+            </div>
+
+            <div className="upload-card-actions">
+              <button
+                type="button"
+                className="upload-btn upload-btn--primary"
+                onClick={() => roomFileInputRef.current?.click()}
+                disabled={isUploadingRooms}
+              >
+                {isUploadingRooms
+                  ? "Processing..."
+                  : uploadedSpreadsheets.rooms
+                    ? "Re-upload"
+                    : "Upload Rooms"}
+              </button>
+              {rooms.length > 0 && (
+                <button
+                  type="button"
+                  className="upload-btn"
+                  onClick={downloadUploadedRooms}
+                  title="Download stored classrooms spreadsheet as CSV"
+                >
+                  {uploadedSpreadsheets.rooms ? "Download Spreadsheet" : "Download Data"}
+                </button>
+              )}
               <button
                 type="button"
                 className="upload-btn"
-                onClick={downloadUploadedRooms}
-                title="Download stored classrooms spreadsheet as CSV"
+                onClick={downloadRoomTemplate}
+                title="Download CSV classroom template"
               >
-                Download
+                Template
               </button>
-            )}
-            <button
-              type="button"
-              className="upload-btn"
-              onClick={downloadRoomTemplate}
-              title="Download CSV classroom template"
-            >
-              Template
-            </button>
-          </div>
-
-          {uploadedSpreadsheets.rooms && (
-            <div className="upload-saved-strip">
-              <div className="upload-saved-row">
-                <strong title={uploadedSpreadsheets.rooms.fileName}>
-                  ✓ {uploadedSpreadsheets.rooms.fileName}
-                </strong>
-                <span className="upload-saved-db-pill">{dbSyncLabel}</span>
-              </div>
-              <small>
-                Uploaded {formatUploadTimestamp(uploadedSpreadsheets.rooms.uploadedAt)} ·{" "}
-                {rooms.length} rows in database
-              </small>
             </div>
-          )}
 
-          {renderHistory("rooms")}
-          {lastRoomUploadMsg && <div className="upload-success-strip">{lastRoomUploadMsg}</div>}
-        </div>
+            {uploadedSpreadsheets.rooms && (
+              <div className="upload-saved-strip">
+                <div className="upload-saved-row">
+                  <strong>✓ Uploaded Successfully</strong>
+                  <span className="upload-saved-db-pill">{dbSyncLabel}</span>
+                </div>
+                <small>
+                  {uploadedSpreadsheets.rooms.fileName} · Uploaded{" "}
+                  {formatUploadTimestamp(uploadedSpreadsheets.rooms.uploadedAt)} · {rooms.length}{" "}
+                  rows in database
+                </small>
+              </div>
+            )}
+
+            {renderHistory("rooms")}
+            {lastRoomUploadMsg && <div className="upload-success-strip">{lastRoomUploadMsg}</div>}
+          </div>
+        </details>
       </div>
 
       {pendingReplacement && (
@@ -1065,21 +1072,18 @@ export default function SettingsSpreadsheetUploadCenter({
             </div>
             <div className="modal-body">
               <p>
-                You are uploading <strong>{pendingReplacement.file.name}</strong>. This will merge
-                its records with the current saved data; it will not delete records omitted from
-                the spreadsheet.
+                Re-uploading <strong>{pendingReplacement.file.name}</strong> will replace the active
+                spreadsheet source. Matching records are updated; records omitted from the file are
+                retained in the current data.
               </p>
               <p>
-                The current saved data will be kept in version history before the upload is
-                processed.
+                Before applying the upload, the current data will be saved as a permanent history
+                version in the database. If that backup cannot be saved, the re-upload will not
+                proceed.
               </p>
             </div>
             <div className="modal-footer">
-              <button
-                type="button"
-                className="upload-btn"
-                onClick={cancelReplacement}
-              >
+              <button type="button" className="upload-btn" onClick={cancelReplacement}>
                 Cancel
               </button>
               <button
