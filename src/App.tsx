@@ -5937,35 +5937,6 @@ function AdminPortal({
                     targetRef={timetableRef}
                     filename="academic-city-master-timetable.png"
                   />
-                  <button
-                    type="button"
-                    className="timetable-print-btn"
-                    onClick={() => {
-                      const scopeLabel =
-                        viewMode === "programme"
-                          ? `${selectedMajor}-L${selectedLevel}`
-                          : viewMode === "lecturer"
-                            ? selectedLecturerMember?.name || "lecturer"
-                            : viewMode === "classroom"
-                              ? selectedRoom
-                              : selectedCourseCode || "course";
-                      const safeSlug = scopeLabel.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-                      triggerGoogleCalendarSync(
-                        `acity-${safeSlug}-timetable.ics`,
-                        adminTimetableEvents,
-                        {
-                          calendarName: `ACity ${scopeLabel} Timetable`,
-                          semesterStartDate,
-                          semesterEndDate,
-                          teachingWeeks,
-                        },
-                        "No scheduled classes in the current timetable view to sync.",
-                      );
-                    }}
-                    title="Export current timetable for Google Calendar"
-                  >
-                    <Icon name="calendar-03" /> Google Calendar
-                  </button>
                 </div>
               </div>
 
