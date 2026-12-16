@@ -8092,6 +8092,26 @@ function TeacherPortal({
               }
             />
 
+            <section className="operations teacher-saturday-opt-in">
+              <div>
+                <strong>Saturday teaching preference</strong>
+                <p>
+                  Your opt-in is available even when Saturday classes are not enabled for general
+                  scheduling. Shared classes require every assigned lecturer to opt in.
+                </p>
+              </div>
+              <label className="tt-sat-pill" title="Opt in to being assigned Saturday classes">
+                <input
+                  type="checkbox"
+                  checked={currentFaculty.saturdayOptIn === true}
+                  disabled={!matchedFaculty}
+                  onChange={(event) => handleToggleSaturdayOptIn(event.target.checked)}
+                  aria-label="Accept Saturday classes"
+                />
+                <span>Accept Saturday classes</span>
+              </label>
+            </section>
+
             {/* Timetable Sign-Off Banner */}
             <div
               style={{
@@ -8240,6 +8260,7 @@ function TeacherPortal({
                     <input
                       type="checkbox"
                       checked={currentFaculty.saturdayOptIn === true}
+                      disabled={!matchedFaculty}
                       onChange={(e) => handleToggleSaturdayOptIn(e.target.checked)}
                     />
                     <span>Accept Saturday classes</span>

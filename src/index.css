@@ -2343,6 +2343,24 @@ button:disabled {
   cursor: pointer;
   accent-color: #000;
 }
+.teacher-saturday-opt-in {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 20px;
+  padding: 16px 20px;
+}
+.teacher-saturday-opt-in strong {
+  font-size: 13px;
+}
+.teacher-saturday-opt-in p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
 .tt-mode-toggle {
   display: inline-flex;
   background: #f4f4f5;
