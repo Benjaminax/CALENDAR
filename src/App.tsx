@@ -3516,17 +3516,7 @@ function AdminPortal({
     "CS",
     (value): value is Programme =>
       typeof value === "string" &&
-      (academicProgrammes.some((programme) => programme.code === value) || value === "BA"),
-  );
-  const [selectedBusinessProgramme, setSelectedBusinessProgramme] = useSessionState<string>(
-    "ac_admin_timetable_business_programme",
-    "all",
-    (value): value is string =>
-      typeof value === "string" &&
-      (value === "all" ||
-        academicProgrammes.some(
-          (programme) => programme.code === value && programme.degreeType === "BBA",
-        )),
+      academicProgrammes.some((programme) => programme.code === value),
   );
   const [selectedLevel, setSelectedLevel] = useSessionState<AcademicLevel>(
     "ac_admin_timetable_level",
@@ -3537,28 +3527,14 @@ function AdminPortal({
     programme.levels.includes(selectedLevel),
   );
   useEffect(() => {
-    if (
-      selectedMajor !== "BA" &&
-      !programmesForSelectedLevel.some((programme) => programme.code === selectedMajor)
-    ) {
+    if (!programmesForSelectedLevel.some((programme) => programme.code === selectedMajor)) {
       setSelectedMajor(programmesForSelectedLevel[0]?.code ?? "CS");
-    }
-    if (
-      selectedBusinessProgramme !== "all" &&
-      !programmesForSelectedLevel.some(
-        (programme) =>
-          programme.code === selectedBusinessProgramme && programme.degreeType === "BBA",
-      )
-    ) {
-      setSelectedBusinessProgramme("all");
     }
   }, [
     academicProgrammes,
     programmesForSelectedLevel,
-    selectedBusinessProgramme,
     selectedLevel,
     selectedMajor,
-    setSelectedBusinessProgramme,
     setSelectedMajor,
   ]);
   const [selectedCohort, setSelectedCohort] = useSessionState<Level100Cohort>(
@@ -4076,19 +4052,11 @@ function AdminPortal({
   const displayedEvents = useMemo(() => {
     const activeSemesterEvents = events.filter((ev) => ev.semester === selectedAdminSemester);
     if (viewMode === "programme") {
-      const selectedMajorCodes =
-        selectedMajor === "BA"
-          ? selectedBusinessProgramme === "all"
-            ? academicProgrammes
-              .filter((programme) => programme.degreeType === "BBA")
-              .map((programme) => programme.code)
-            : [selectedBusinessProgramme]
-          : [selectedMajor];
       return activeSemesterEvents.filter((ev) => {
         const eventMajors = ev.majors?.length ? ev.majors : [ev.major];
         return (
           (eventMajors.includes("ALL") ||
-            selectedMajorCodes.some((major) => eventMajors.includes(major))) &&
+            eventMajors.includes(selectedMajor)) &&
           timetableEventIncludesLevel(ev, selectedLevel) &&
           (selectedLevel !== "100" ||
             (enabledLevel100Cohorts.includes(selectedCohort) &&
@@ -4120,7 +4088,6 @@ function AdminPortal({
     selectedAdminSemester,
     viewMode,
     selectedMajor,
-    selectedBusinessProgramme,
     selectedLevel,
     selectedCohort,
     enabledLevel100Cohorts,
@@ -4243,13 +4210,11 @@ function AdminPortal({
     viewMode,
   ]);
   const programmeBaseTimetableTitle =
-    selectedMajor === "BA" && selectedBusinessProgramme !== "all"
-      ? `${selectedBusinessProgramme} Level ${selectedLevel} Timetable`
-      : selectedLevel === "100"
-        ? `${selectedMajor} Level 100 Timetable · ${
-            enabledLevel100Cohorts.length > 0 ? selectedCohort : "No Cohorts Enabled"
-        }`
-        : `${selectedMajor} Level ${selectedLevel} Timetable`;
+    selectedLevel === "100"
+      ? `${selectedMajor} Level 100 Timetable · ${
+          enabledLevel100Cohorts.length > 0 ? selectedCohort : "No Cohorts Enabled"
+      }`
+      : `${selectedMajor} Level ${selectedLevel} Timetable`;
   const selectedElectiveLabel = selectedAdminElectiveTrack
     ? `Elective Track: ${selectedAdminElectiveTrack.name}`
     : "Core Courses Only";
@@ -6020,32 +5985,8 @@ function AdminPortal({
                             {programme.name} ({programme.code})
                           </option>
                         ))}
-                        {programmesForSelectedLevel.some(
-                          (programme) => programme.degreeType === "BBA",
-                        ) && <option value="BA">All Business Programmes (BA)</option>}
                       </select>
                     </div>
-
-                    {selectedMajor === "BA" && (
-                      <div className="tt-filter-item">
-                        <span className="tt-filter-label">Business programme</span>
-                        <select
-                          className="tt-filter-select"
-                          value={selectedBusinessProgramme}
-                          onChange={(e) => setSelectedBusinessProgramme(e.target.value)}
-                          aria-label="Business programme"
-                        >
-                          <option value="all">All BA programmes (parallel tracks)</option>
-                          {programmesForSelectedLevel
-                            .filter((programme) => programme.degreeType === "BBA")
-                            .map((programme) => (
-                              <option key={programme.code} value={programme.code}>
-                                {programme.name} ({programme.code})
-                              </option>
-                            ))}
-                        </select>
-                      </div>
-                    )}
 
                     <div className="tt-filter-item">
                       <span className="tt-filter-label">Level</span>
@@ -8992,11 +8933,11 @@ function StudentPortal({
   const [studentMajor, setStudentMajor] = useState<Programme>(() => {
     try {
       const urlMajor = new URLSearchParams(window.location.search).get("major")?.toUpperCase();
-      if (urlMajor && (validMajorCodes.has(urlMajor) || urlMajor === "BA")) {
+      if (urlMajor && validMajorCodes.has(urlMajor)) {
         return urlMajor;
       }
       const saved = localStorage.getItem("ac_student_major");
-      if (saved && (validMajorCodes.has(saved) || saved === "BA")) {
+      if (saved && validMajorCodes.has(saved)) {
         return saved;
       }
     } catch {}
@@ -9027,10 +8968,7 @@ function StudentPortal({
   }, [studentMajor, studentLevel]);
 
   useEffect(() => {
-    if (
-      studentMajor !== "BA" &&
-      !studentProgrammesForLevel.some((programme) => programme.code === studentMajor)
-    ) {
+    if (!studentProgrammesForLevel.some((programme) => programme.code === studentMajor)) {
       setStudentMajor(studentProgrammesForLevel[0]?.code ?? "CS");
     }
   }, [studentMajor, studentProgrammesForLevel]);
@@ -9040,7 +8978,6 @@ function StudentPortal({
     academicProgrammes.forEach((p) => {
       map[p.code] = `${p.name} (${p.code})`;
     });
-    if (!map.BA) map.BA = "Business Administration (BA)";
     return map;
   }, [academicProgrammes]);
 
@@ -9416,9 +9353,6 @@ function StudentPortal({
                       {majorLabels[programme.code]}
                     </option>
                   ))}
-                  {studentProgrammesForLevel.some(
-                    (programme) => programme.degreeType === "BBA",
-                  ) && <option value="BA">All Business Programmes (BA)</option>}
                 </select>
               </label>
               <label style={{ display: "grid", gap: "6px", fontSize: "12.5px", fontWeight: 600 }}>
@@ -9495,9 +9429,6 @@ function StudentPortal({
                           {majorLabels[programme.code]}
                         </option>
                       ))}
-                      {studentProgrammesForLevel.some(
-                        (programme) => programme.degreeType === "BBA",
-                      ) && <option value="BA">All Business Programmes (BA)</option>}
                     </select>
                   </div>
                   <div className="tt-filter-item">
