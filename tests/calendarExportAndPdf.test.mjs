@@ -106,6 +106,30 @@ test("12-week default and admin start/end dates drive Google & Apple Calendar re
   assert.equal(gcalUrl.searchParams.get("recur"), "RRULE:FREQ=WEEKLY;UNTIL=20261129T235959Z");
 });
 
+test("calendar recurrence follows the selected semester start month across a year boundary", () => {
+  const startDate = "2026-12-14";
+  const endDate = computeSemesterEndDate(startDate, 12);
+  assert.equal(endDate, "2027-03-07");
+
+  const range = resolveSemesterDateRange({
+    calendarName: "ACity CS",
+    semesterStartDate: startDate,
+    semesterEndDate: endDate,
+    teachingWeeks: 12,
+  });
+  assert.equal(range.weeks, 12);
+  assert.equal(range.endStr, "2027-03-07");
+
+  const ics = buildTimetableICSContent([makeEvent({ day: 0 })], {
+    calendarName: "ACity CS",
+    semesterStartDate: startDate,
+    semesterEndDate: endDate,
+    teachingWeeks: 12,
+  });
+  assert.match(ics, /RRULE:FREQ=WEEKLY;UNTIL=20270307T235959Z/);
+  assert.match(ics, /12 Weeks \(2026-12-14 to 2027-03-07\)/);
+});
+
 test("exportGoogleCalendarSchedule handles empty events and detects popup blockers", () => {
   const emptyResult = exportGoogleCalendarSchedule("empty.ics", [], {
     calendarName: "Empty",

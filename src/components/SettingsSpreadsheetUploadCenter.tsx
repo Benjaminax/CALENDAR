@@ -705,6 +705,9 @@ export default function SettingsSpreadsheetUploadCenter({
                   <span className="upload-card-badge">{courses.length} courses stored</span>
                   {uploadedSpreadsheets.courses && (
                     <span className="upload-card-badge upload-card-badge--live">
+                      <span className="upload-card-upload-check" aria-hidden="true">
+                        ✓
+                      </span>
                       Uploaded Successfully
                     </span>
                   )}
@@ -831,6 +834,9 @@ export default function SettingsSpreadsheetUploadCenter({
                   </span>
                   {uploadedSpreadsheets.lecturers && (
                     <span className="upload-card-badge upload-card-badge--live">
+                      <span className="upload-card-upload-check" aria-hidden="true">
+                        ✓
+                      </span>
                       Uploaded Successfully
                     </span>
                   )}
@@ -955,6 +961,9 @@ export default function SettingsSpreadsheetUploadCenter({
                   <span className="upload-card-badge">{rooms.length} rooms stored</span>
                   {uploadedSpreadsheets.rooms && (
                     <span className="upload-card-badge upload-card-badge--live">
+                      <span className="upload-card-upload-check" aria-hidden="true">
+                        ✓
+                      </span>
                       Uploaded Successfully
                     </span>
                   )}
