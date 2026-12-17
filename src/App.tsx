@@ -92,7 +92,11 @@ import {
   getRequiredPortalRole,
   type PortalRoute,
 } from "./lib/portalRoutes";
-import { getClassRequiredCapacity, getLiveRoomStatuses } from "./lib/roomAvailability";
+import {
+  getClassRequiredCapacity,
+  getLiveRoomStatuses,
+  isRoomOpenForStudentLeisure,
+} from "./lib/roomAvailability";
 import {
   createGoogleTokenClientConfig,
   ensureGoogleGsiScript,
@@ -197,6 +201,7 @@ export interface RoomFacility {
   specializedFor?: string;
   assignmentCategory?: "General-purpose" | "Specialized";
   allowGeneralUse?: boolean;
+  studentLeisureAccess?: "Open" | "Restricted";
   features: string;
   status: "Available" | "In use" | "Maintenance";
 }
@@ -3433,23 +3438,21 @@ function StudentRoomAvailability({
     () =>
       roomData.rooms
         .map((room) => {
-          const assignmentCategory =
-            room.assignmentCategory ??
-            (room.specialized || room.type === "Lab" ? "Specialized" : "General-purpose");
-          const availableForGeneralUse =
-            assignmentCategory === "General-purpose" || room.allowGeneralUse === true;
+          const availableForStudents = isRoomOpenForStudentLeisure(room);
           const scheduledStatus = liveStatuses.get(room.code) ?? "Available";
           const status =
-            scheduledStatus === "Available" && !availableForGeneralUse
+            scheduledStatus === "Under maintenance"
+              ? scheduledStatus
+              : !availableForStudents
               ? "Restricted facility"
               : scheduledStatus;
-          return { room, status, availableForGeneralUse };
+          return { room, status, availableForStudents };
         })
         .sort((first, second) => first.room.code.localeCompare(second.room.code)),
     [liveStatuses, roomData.rooms],
   );
   const availableCount = roomEntries.filter(
-    (entry) => entry.status === "Available" && entry.availableForGeneralUse,
+    (entry) => entry.status === "Available" && entry.availableForStudents,
   ).length;
   const inSessionCount = roomEntries.filter((entry) => entry.status === "In session").length;
   const unavailableCount = roomEntries.length - availableCount - inSessionCount;
@@ -3513,8 +3516,8 @@ function StudentRoomAvailability({
 
       {roomEntries.length > 0 ? (
         <div className="card-grid">
-          {roomEntries.map(({ room, status, availableForGeneralUse }) => {
-            const isAvailable = status === "Available" && availableForGeneralUse;
+          {roomEntries.map(({ room, status, availableForStudents }) => {
+            const isAvailable = status === "Available" && availableForStudents;
             const badgeStyle = isAvailable
               ? { background: "#e7f6ec", color: "#17633a" }
               : { background: "#f3f4f6", color: "#4b5563" };
@@ -3556,7 +3559,7 @@ function StudentRoomAvailability({
                   {isAvailable
                     ? "Open for study, group work, and approved leisure use."
                     : status === "Restricted facility"
-                      ? "Reserved for specialized use."
+                      ? "Restricted by campus administration; not open for leisure or independent study."
                       : status === "Under maintenance"
                         ? "Do not use while maintenance is in progress."
                         : "Please keep the room clear while a class is in session."}

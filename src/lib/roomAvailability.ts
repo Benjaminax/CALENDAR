@@ -9,6 +9,15 @@ function findCourseForEvent(event: TimetableEvent, courses: CourseData[]) {
   });
 }
 
+export function isRoomOpenForStudentLeisure(room: RoomFacility) {
+  if (room.studentLeisureAccess === "Restricted") return false;
+  if (room.studentLeisureAccess === "Open") return true;
+  const assignmentCategory =
+    room.assignmentCategory ??
+    (room.specialized || room.type === "Lab" ? "Specialized" : "General-purpose");
+  return assignmentCategory === "General-purpose" || room.allowGeneralUse === true;
+}
+
 export function isRoomCompatibleWithCourse(
   room: RoomFacility,
   course: CourseData | undefined,

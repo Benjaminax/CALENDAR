@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   getLiveRoomStatuses,
+  isRoomOpenForStudentLeisure,
   isRoomCompatibleWithCourse,
   reassignEventsFromUnavailableRooms,
 } from "../src/lib/roomAvailability.ts";
@@ -35,7 +36,10 @@ import {
   isLecturerAssignedToCourse,
 } from "../src/lib/lecturerAssignments.ts";
 import { DEFAULT_ACADEMIC_PROGRAMME_RECORDS } from "../src/lib/academicProgrammes.ts";
-import { parseLecturersFromSpreadsheetRows } from "../src/lib/csvSpreadsheetUtils.ts";
+import {
+  parseLecturersFromSpreadsheetRows,
+  parseRoomsFromSpreadsheetRows,
+} from "../src/lib/csvSpreadsheetUtils.ts";
 
 const timingGrid = {
   slots: ["08:00 - 09:00", "09:00 - 10:00"],
@@ -303,6 +307,36 @@ test("room assignment categories enforce specialization and optional general use
     isRoomCompatibleWithCourse(generalRoom, { roomRequirement: "Computing" }, "Lecture"),
     false,
   );
+});
+
+test("restricted rooms cannot be used for student leisure", () => {
+  assert.equal(isRoomOpenForStudentLeisure(createRoom("A101")), true);
+  assert.equal(
+    isRoomOpenForStudentLeisure(createRoom("LAB1", { type: "Lab", allowGeneralUse: false })),
+    false,
+  );
+  assert.equal(
+    isRoomOpenForStudentLeisure(createRoom("A102", { studentLeisureAccess: "Restricted" })),
+    false,
+  );
+  assert.equal(
+    isRoomOpenForStudentLeisure(
+      createRoom("LAB2", { type: "Lab", studentLeisureAccess: "Open" }),
+    ),
+    true,
+  );
+});
+
+test("room spreadsheet imports preserve explicit student leisure restrictions", () => {
+  const result = parseRoomsFromSpreadsheetRows(
+    [
+      ["Room Name", "Type", "Assignment Category", "Student Leisure Access"],
+      ["A101", "Lecture", "General-purpose", "Restricted"],
+    ],
+    [],
+  );
+
+  assert.equal(result.mergedRooms[0].studentLeisureAccess, "Restricted");
 });
 
 test("approval workflow preserves distinct states and invalidates changed schedules", () => {

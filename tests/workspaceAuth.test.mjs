@@ -137,6 +137,7 @@ test("public student data excludes staff records and administrative fields", () 
         type: "Lecture",
         status: "Available",
         features: "Projector",
+        studentLeisureAccess: "Restricted",
         internalNote: "Private",
       },
     ],
@@ -186,6 +187,7 @@ test("public student data excludes staff records and administrative fields", () 
       type: "Lecture",
       status: "Available",
       features: "Projector",
+      studentLeisureAccess: "Restricted",
     },
   ]);
   assert.deepEqual(publicData.events, [{ id: "e1", code: "CS101", person: "Lecturer" }]);

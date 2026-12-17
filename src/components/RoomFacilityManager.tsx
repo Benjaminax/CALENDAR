@@ -8,6 +8,7 @@ import {
 } from "../lib/csvSpreadsheetUtils";
 import {
   getLiveRoomStatuses,
+  isRoomOpenForStudentLeisure,
   isScheduleEventInProgress,
   reassignEventsFromUnavailableRooms,
 } from "../lib/roomAvailability";
@@ -179,6 +180,7 @@ export default function RoomFacilityManager({
         "Specialized For",
         "Assignment Category",
         "Allows General-Purpose Use",
+        "Student Leisure Access",
         "Features",
         "Status",
       ],
@@ -192,6 +194,7 @@ export default function RoomFacilityManager({
         r.assignmentCategory ??
           (r.specialized || r.type === "Lab" ? "Specialized" : "General-purpose"),
         r.allowGeneralUse ? "Yes" : "No",
+        isRoomOpenForStudentLeisure(r) ? "Open" : "Restricted",
         r.features,
         r.status,
       ]),
@@ -210,6 +213,7 @@ export default function RoomFacilityManager({
         "Specialized For",
         "Assignment Category",
         "Allows General-Purpose Use",
+        "Student Leisure Access",
         "Features",
         "Status",
       ],
@@ -223,6 +227,7 @@ export default function RoomFacilityManager({
           "",
           "General-purpose",
           "No",
+          "Open",
           "Projector, Whiteboard",
           "Available",
         ],
@@ -235,6 +240,7 @@ export default function RoomFacilityManager({
           "Robotics & Embedded Systems",
           "Specialized",
           "No",
+          "Restricted",
           "Workbenches, 3D printers, Oscilloscopes",
           "Available",
         ],
@@ -247,6 +253,7 @@ export default function RoomFacilityManager({
           "Computing & Programming",
           "Specialized",
           "Yes",
+          "Open",
           "50 workstations, Dual 4K Projectors",
           "Available",
         ],
@@ -622,6 +629,21 @@ export default function RoomFacilityManager({
               </div>
             )}
             <div>
+              <label>Student Leisure Access</label>
+              <select
+                value={isRoomOpenForStudentLeisure(newRoomDraft) ? "Open" : "Restricted"}
+                onChange={(e) =>
+                  setNewRoomDraft((p) => ({
+                    ...p,
+                    studentLeisureAccess: e.target.value as RoomFacility["studentLeisureAccess"],
+                  }))
+                }
+              >
+                <option value="Open">Open to students</option>
+                <option value="Restricted">Restricted — no leisure or independent study</option>
+              </select>
+            </div>
+            <div>
               <label>Room Condition</label>
               <select
                 value={newRoomDraft.status === "Maintenance" ? "Maintenance" : "Operational"}
@@ -815,6 +837,23 @@ export default function RoomFacilityManager({
                       {roomStatus}
                     </output>
                   </label>
+                  <label style={{ display: "grid", gap: "3px", fontSize: "11px", fontWeight: 600 }}>
+                    Student Leisure Access
+                    <select
+                      className="table-cell-input"
+                      value={isRoomOpenForStudentLeisure(editDraft) ? "Open" : "Restricted"}
+                      onChange={(e) =>
+                        setEditDraft({
+                          ...editDraft,
+                          studentLeisureAccess:
+                            e.target.value as RoomFacility["studentLeisureAccess"],
+                        })
+                      }
+                    >
+                      <option value="Open">Open to students</option>
+                      <option value="Restricted">Restricted</option>
+                    </select>
+                  </label>
                   {editDraft.assignmentCategory === "Specialized" && (
                     <label style={{ display: "grid", gap: "3px", fontSize: "11px", fontWeight: 600 }}>
                       Specialized For
@@ -941,6 +980,12 @@ export default function RoomFacilityManager({
                         <dd>{room.allowGeneralUse ? "Enabled" : "Disabled"}</dd>
                       </div>
                     )}
+                    <div>
+                      <dt>Student Leisure Access</dt>
+                      <dd>
+                        {isRoomOpenForStudentLeisure(room) ? "Open to students" : "Restricted"}
+                      </dd>
+                    </div>
                     <div>
                       <dt>Features</dt>
                       <dd>{room.features}</dd>

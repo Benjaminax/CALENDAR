@@ -561,6 +561,9 @@ export function parseRoomsFromSpreadsheetRows(
   const generalUseIdx = headers.findIndex(
     (h) => h.includes("general use") || h.includes("general-purpose use"),
   );
+  const studentLeisureAccessIdx = headers.findIndex(
+    (h) => h.includes("student leisure") || h.includes("student access"),
+  );
   const featuresIdx = headers.findIndex((h) => h.includes("feature") || h.includes("equip"));
   const statusIdx = headers.findIndex((h) => h.includes("status"));
 
@@ -619,6 +622,16 @@ export function parseRoomsFromSpreadsheetRows(
       generalUseIdx !== -1 && rawGeneralUse
         ? rawGeneralUse === "yes" || rawGeneralUse === "true" || rawGeneralUse === "1"
         : existing?.allowGeneralUse ?? false;
+    const rawStudentLeisureAccess =
+      studentLeisureAccessIdx !== -1
+        ? row[studentLeisureAccessIdx]?.trim().toLowerCase() || ""
+        : "";
+    const studentLeisureAccess =
+      rawStudentLeisureAccess.includes("restrict")
+        ? "Restricted"
+        : rawStudentLeisureAccess.includes("open") || rawStudentLeisureAccess.includes("allow")
+          ? "Open"
+          : existing?.studentLeisureAccess;
 
     const features =
       (featuresIdx !== -1 && row[featuresIdx]?.trim()) ||
@@ -643,6 +656,7 @@ export function parseRoomsFromSpreadsheetRows(
       specializedFor,
       assignmentCategory,
       allowGeneralUse,
+      studentLeisureAccess,
       features,
       status,
     });

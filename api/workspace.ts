@@ -375,6 +375,7 @@ export function sanitizePublicStudentWorkspace(data: {
       "specializedFor",
       "assignmentCategory",
       "allowGeneralUse",
+      "studentLeisureAccess",
       "features",
       "status",
     ]),
