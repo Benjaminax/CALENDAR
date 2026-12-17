@@ -71,6 +71,20 @@ export function getAdminEmails(...values: (string | undefined)[]): Set<string> {
   );
 }
 
+export function getWorkspaceAdminEmails(
+  settings: unknown,
+  ...environmentValues: (string | undefined)[]
+): Set<string> {
+  const emails = getAdminEmails(...environmentValues);
+  if (isRecord(settings) && Array.isArray(settings.additionalAdminEmails)) {
+    settings.additionalAdminEmails.forEach((email) => {
+      const normalizedEmail = normalizeEmail(email);
+      if (normalizedEmail) emails.add(normalizedEmail);
+    });
+  }
+  return emails;
+}
+
 export function resolveWorkspaceRole(
   isAdmin: boolean,
   isTeacher: boolean,
@@ -106,16 +120,23 @@ async function getRoleForEmail(
   client: MongoClient,
   requestedRole?: WorkspacePortalRole,
 ): Promise<WorkspaceRole> {
-  const admins = getAdminEmails(process.env.ADMIN_EMAILS, process.env.ADMIN_EMAILS_ADDITIONAL);
+  const db = client.db(DB_NAME);
+  const snapshots = db.collection<WorkspaceSnapshot>(WORKSPACE_SNAPSHOTS);
+  const settingsSnapshot = await snapshots.findOne({ _id: "settings" });
+  const settings =
+    settingsSnapshot?.data ??
+    (await db.collection("settings").findOne({}, { projection: { _id: 0 } }));
+  const admins = getWorkspaceAdminEmails(
+    settings,
+    process.env.ADMIN_EMAILS,
+    process.env.ADMIN_EMAILS_ADDITIONAL,
+  );
   const isAdmin = admins.has(email);
   if (requestedRole === "Admin" || (!requestedRole && isAdmin)) {
     return resolveWorkspaceRole(isAdmin, false, requestedRole);
   }
 
-  const db = client.db(DB_NAME);
-  const snapshot = await db
-    .collection<WorkspaceSnapshot>(WORKSPACE_SNAPSHOTS)
-    .findOne({ _id: "faculty" });
+  const snapshot = await snapshots.findOne({ _id: "faculty" });
   const faculty = Array.isArray(snapshot?.data)
     ? snapshot.data
     : await db
@@ -228,9 +249,12 @@ function pickRecordArrayFields(value: unknown, fields: string[]): unknown {
 }
 
 export function sanitizeWorkspaceSettingsForRole(settings: unknown, role: WorkspaceRole): unknown {
-  if (role !== "Teacher" || !isRecord(settings)) return settings;
+  if ((role !== "Teacher" && role !== "Student") || !isRecord(settings)) return settings;
   const sanitized = { ...settings };
-  delete sanitized.spreadsheetHistory;
+  if (role === "Teacher") {
+    delete sanitized.spreadsheetHistory;
+    delete sanitized.additionalAdminEmails;
+  }
   return sanitized;
 }
 

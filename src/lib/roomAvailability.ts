@@ -96,13 +96,15 @@ export function getLiveRoomStatuses(
   return new Map(
     rooms.map((room) => {
       if (room.status === "Maintenance") return [room.code, "Under maintenance"] as const;
-      const isInUse = events.some(
-        (event) =>
-          !event.onlineMeeting &&
-          event.room === room.code &&
-          event.semester === activeSemester &&
-          isScheduleEventInProgress(event, now, timingGrid),
-      );
+      const isInUse =
+        room.status === "In use" ||
+        events.some(
+          (event) =>
+            !event.onlineMeeting &&
+            event.room === room.code &&
+            event.semester === activeSemester &&
+            isScheduleEventInProgress(event, now, timingGrid),
+        );
       return [room.code, isInUse ? "In session" : "Available"] as const;
     }),
   );

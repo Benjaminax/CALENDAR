@@ -35,6 +35,7 @@ import {
   isLecturerAssignedToCourse,
 } from "../src/lib/lecturerAssignments.ts";
 import { DEFAULT_ACADEMIC_PROGRAMME_RECORDS } from "../src/lib/academicProgrammes.ts";
+import { parseLecturersFromSpreadsheetRows } from "../src/lib/csvSpreadsheetUtils.ts";
 
 const timingGrid = {
   slots: ["08:00 - 09:00", "09:00 - 10:00"],
@@ -48,6 +49,20 @@ const timingGrid = {
   ],
   config: { startTime: "08:00", periodsPerDay: 2, periodDurationMinutes: 60, breakMinutes: 0 },
 };
+
+test("new lecturer records use the supplied email without inventing account addresses", () => {
+  const result = parseLecturersFromSpreadsheetRows(
+    [
+      ["Lecturer Name", "Department", "Email"],
+      ["Lecturer One", "Computing", "LECTURER.ONE@ACITY.EDU.GH"],
+      ["Lecturer Two", "Engineering", ""],
+    ],
+    [],
+  );
+
+  assert.equal(result.mergedFaculty[0].email, "lecturer.one@acity.edu.gh");
+  assert.equal(result.mergedFaculty[1].email, "");
+});
 
 function createEvent(overrides = {}) {
   return {
@@ -334,7 +349,12 @@ test("approval workflow preserves distinct states and invalidates changed schedu
 
 test("room status uses the active timetable and marks maintenance as unavailable", () => {
   const statuses = getLiveRoomStatuses(
-    [createRoom("A101"), createRoom("B201", { status: "Maintenance" }), createRoom("C301")],
+    [
+      createRoom("A101"),
+      createRoom("B201", { status: "Maintenance" }),
+      createRoom("C301"),
+      createRoom("D401", { status: "In use" }),
+    ],
     [createEvent()],
     1,
     new Date(Date.UTC(2026, 0, 5, 8, 30)),
@@ -344,6 +364,7 @@ test("room status uses the active timetable and marks maintenance as unavailable
   assert.equal(statuses.get("A101"), "In session");
   assert.equal(statuses.get("B201"), "Under maintenance");
   assert.equal(statuses.get("C301"), "Available");
+  assert.equal(statuses.get("D401"), "In session");
 });
 
 test("maintenance reassignment chooses a free, suitable room and preserves the session time", () => {

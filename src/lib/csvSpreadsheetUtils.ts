@@ -498,22 +498,18 @@ export function parseLecturersFromSpreadsheetRows(
       byName.set(key, {
         ...existing,
         department: department || existing.department,
-        email: (emailIdx !== -1 && row[emailIdx]?.trim()) || existing.email,
+        email: (emailIdx !== -1 && row[emailIdx]?.trim().toLowerCase()) || existing.email,
         loadHours: loadHours || existing.loadHours,
         coursesHandled: coursesHandled ?? existing.coursesHandled,
         unavailability: unavailability ?? existing.unavailability,
       });
       updatedCount++;
     } else {
-      const slug = name
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, ".")
-        .replace(/^\.+|\.+$/g, "");
       byName.set(key, {
         id: `fac-${Date.now()}-${i}`,
         name,
         department,
-        email: (emailIdx !== -1 && row[emailIdx]?.trim()) || `${slug}@acity.edu.gh`,
+        email: (emailIdx !== -1 && row[emailIdx]?.trim().toLowerCase()) || "",
         confirmed: false,
         confirmedAt: null,
         loadHours,

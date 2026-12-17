@@ -1949,7 +1949,7 @@ function WeeklyTimetableGrid({
               key={`day-bg-${row}`}
               style={{ gridColumn: 2, gridRow: row + 2 }}
             />
-          ))}
+            ))}
 
           {activeDayEvents.map((event) => {
             const layout = eventLayouts.get(event.id) ?? { lane: 0, laneCount: 1 };
@@ -3355,6 +3355,225 @@ function StudentWorkspaceNotice({
   );
 }
 
+function StudentRoomAvailability({
+  rooms,
+  events,
+  activeSemester,
+}: {
+  rooms: RoomFacility[];
+  events: TimetableEvent[];
+  activeSemester: 1 | 2;
+}) {
+  const [roomData, setRoomData] = useState(() => ({ rooms, events }));
+  const [now, setNow] = useState(() => new Date());
+  const [lastUpdated, setLastUpdated] = useState(() => new Date());
+  const [refreshError, setRefreshError] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [refreshVersion, setRefreshVersion] = useState(0);
+
+  useEffect(() => {
+    setRoomData({ rooms, events });
+  }, [rooms, events]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let controller: AbortController | null = null;
+    const refresh = async () => {
+      controller?.abort();
+      const requestController = new AbortController();
+      controller = requestController;
+      setIsRefreshing(true);
+      try {
+        const payload = await fetchWorkspaceFromCloud(null, requestController.signal);
+        if (!Array.isArray(payload.rooms) || !Array.isArray(payload.events)) {
+          throw new Error("The live workspace did not return room and timetable data.");
+        }
+        if (active) {
+          setRoomData({ rooms: payload.rooms, events: payload.events });
+          setLastUpdated(new Date());
+          setRefreshError(false);
+        }
+      } catch (error) {
+        if (active && !requestController.signal.aborted) {
+          console.error("Live classroom availability refresh failed:", error);
+          setRefreshError(true);
+        }
+      } finally {
+        if (active && !requestController.signal.aborted) setIsRefreshing(false);
+      }
+    };
+
+    void refresh();
+    const interval = window.setInterval(() => void refresh(), 60_000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      controller?.abort();
+    };
+  }, [refreshVersion]);
+
+  const timingGrid = getActiveTimingGrid();
+  const liveStatuses = useMemo(
+    () =>
+      getLiveRoomStatuses(
+        roomData.rooms,
+        roomData.events,
+        activeSemester,
+        now,
+        timingGrid,
+      ),
+    [activeSemester, now, roomData, timingGrid],
+  );
+  const roomEntries = useMemo(
+    () =>
+      roomData.rooms
+        .map((room) => {
+          const assignmentCategory =
+            room.assignmentCategory ??
+            (room.specialized || room.type === "Lab" ? "Specialized" : "General-purpose");
+          const availableForGeneralUse =
+            assignmentCategory === "General-purpose" || room.allowGeneralUse === true;
+          const scheduledStatus = liveStatuses.get(room.code) ?? "Available";
+          const status =
+            scheduledStatus === "Available" && !availableForGeneralUse
+              ? "Restricted facility"
+              : scheduledStatus;
+          return { room, status, availableForGeneralUse };
+        })
+        .sort((first, second) => first.room.code.localeCompare(second.room.code)),
+    [liveStatuses, roomData.rooms],
+  );
+  const availableCount = roomEntries.filter(
+    (entry) => entry.status === "Available" && entry.availableForGeneralUse,
+  ).length;
+  const inSessionCount = roomEntries.filter((entry) => entry.status === "In session").length;
+  const unavailableCount = roomEntries.length - availableCount - inSessionCount;
+  const formattedUpdatedAt = new Intl.DateTimeFormat("en-GH", {
+    timeZone: GHANA_TIME_ZONE,
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(lastUpdated);
+
+  return (
+    <>
+      <PageHeading
+        eyebrow="STUDENT PORTAL · CAMPUS SPACES"
+        title="Study & leisure spaces."
+        copy="Find classrooms open for study, group work, or approved leisure use. Availability follows the current timetable and recorded maintenance, and refreshes every minute; unreported occupancy may not be reflected."
+        action={
+          <button
+            type="button"
+            className="spreadsheet-btn"
+            onClick={() => setRefreshVersion((version) => version + 1)}
+            disabled={isRefreshing}
+          >
+            <Icon name="refresh" />
+            {isRefreshing ? "Refreshing…" : "Refresh"}
+          </button>
+        }
+      />
+
+      <div className="metrics" style={{ marginTop: "20px" }}>
+        <article>
+          <span>Available for students</span>
+          <strong>{availableCount}</strong>
+          <small>Study, group work, or approved leisure</small>
+        </article>
+        <article>
+          <span>In class now</span>
+          <strong>{inSessionCount}</strong>
+          <small>Scheduled or marked in use</small>
+        </article>
+        <article>
+          <span>Unavailable</span>
+          <strong>{unavailableCount}</strong>
+          <small>Maintenance or restricted use</small>
+        </article>
+      </div>
+
+      <p style={{ margin: "14px 0", color: "var(--muted)", fontSize: "12px" }}>
+        Live status · Last refreshed {formattedUpdatedAt} Ghana time
+      </p>
+
+      {refreshError && (
+        <div
+          className="operations"
+          role="alert"
+          style={{ marginBottom: "16px", color: "#7f1d1d", fontSize: "13px" }}
+        >
+          Room availability could not be refreshed. Showing the last available data; verify with
+          campus staff before using a room.
+        </div>
+      )}
+
+      {roomEntries.length > 0 ? (
+        <div className="card-grid">
+          {roomEntries.map(({ room, status, availableForGeneralUse }) => {
+            const isAvailable = status === "Available" && availableForGeneralUse;
+            const badgeStyle = isAvailable
+              ? { background: "#e7f6ec", color: "#17633a" }
+              : { background: "#f3f4f6", color: "#4b5563" };
+            const statusLabel =
+              status === "Available"
+                ? "Available now"
+                : status === "In session"
+                  ? "In class"
+                  : status;
+            return (
+              <article className="course-card" key={room.code}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "flex-start",
+                    gap: "10px",
+                  }}
+                >
+                  <span>{room.type} · {room.capacity} seats</span>
+                  <span
+                    style={{
+                      ...badgeStyle,
+                      borderRadius: "999px",
+                      padding: "4px 8px",
+                      fontSize: "10px",
+                      fontWeight: 700,
+                      whiteSpace: "nowrap",
+                    }}
+                    aria-live="polite"
+                  >
+                    {statusLabel}
+                  </span>
+                </div>
+                <h3 style={{ marginTop: "12px" }}>{room.code}</h3>
+                <p>{room.building}</p>
+                {room.features && <p>{room.features}</p>}
+                <small>
+                  {isAvailable
+                    ? "Open for study, group work, and approved leisure use."
+                    : status === "Restricted facility"
+                      ? "Reserved for specialized use."
+                      : status === "Under maintenance"
+                        ? "Do not use while maintenance is in progress."
+                        : "Please keep the room clear while a class is in session."}
+                </small>
+              </article>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="operations" style={{ marginTop: "16px" }}>
+          No classrooms have been added to the workspace yet.
+        </div>
+      )}
+    </>
+  );
+}
+
 // ============================================================================
 // ADMIN PORTAL & MODULES
 // ============================================================================
@@ -3403,6 +3622,8 @@ function AdminPortal({
   accessToken,
   timingTemplate,
   setTimingTemplate,
+  additionalAdminEmails,
+  setAdditionalAdminEmails,
   onLogout,
 }: {
   events: TimetableEvent[];
@@ -3448,6 +3669,8 @@ function AdminPortal({
   accessToken: string | null;
   timingTemplate: TimingTemplateConfig;
   setTimingTemplate: React.Dispatch<React.SetStateAction<TimingTemplateConfig>>;
+  additionalAdminEmails: string[];
+  setAdditionalAdminEmails: React.Dispatch<React.SetStateAction<string[]>>;
   onLogout: () => void;
 }) {
   const departmentOptions = useMemo(
@@ -3652,6 +3875,7 @@ function AdminPortal({
   const [courseSearch, setCourseSearch] = useState("");
   const [editingLecturerCode, setEditingLecturerCode] = useState<string | null>(null);
   const [lecturerDraft, setLecturerDraft] = useState("");
+  const [adminEmailDraft, setAdminEmailDraft] = useState("");
   const [trackCourseSelections, setTrackCourseSelections] = useState<Record<string, string>>({});
   const adminElectiveCourses = useMemo(() => {
     const uniqueCourses = new Map<string, CourseData>();
@@ -3670,6 +3894,22 @@ function AdminPortal({
       ? courses.filter((course) => course.title.toLowerCase().includes(search))
       : courses;
   }, [courseSearch, courses]);
+
+  const addAdminEmail = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const email = adminEmailDraft.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !email.endsWith("@acity.edu.gh")) {
+      showAppNotification("Enter a valid @acity.edu.gh email address.", "error");
+      return;
+    }
+    if (additionalAdminEmails.some((entry) => entry.trim().toLowerCase() === email)) {
+      showAppNotification("That email already has Admin dashboard access.", "error");
+      return;
+    }
+    setAdditionalAdminEmails((previous) => [...previous, email]);
+    setAdminEmailDraft("");
+    showAppNotification(`Admin dashboard access added for ${email}.`, "success");
+  };
 
   // Modal states for Timetable Auto-Generator and Academic Rollover
   const [autoGenModalOpen, setAutoGenModalOpen] = useState(false);
@@ -6540,6 +6780,153 @@ function AdminPortal({
 
               <section className="settings-section">
                 <div>
+                  <h3>Admin dashboard access</h3>
+                  <p>
+                    Add @acity.edu.gh email addresses eligible for Admin access after Google
+                    sign-in. Existing environment-configured administrators remain authorized.
+                  </p>
+                </div>
+                <div>
+                  <form
+                    onSubmit={addAdminEmail}
+                    style={{
+                      display: "flex",
+                      gap: "8px",
+                      flexWrap: "wrap",
+                      marginBottom: "12px",
+                    }}
+                  >
+                    <label style={{ flex: "1 1 260px" }}>
+                      <span className="sr-only">University email address</span>
+                      <input
+                        type="email"
+                        value={adminEmailDraft}
+                        onChange={(event) => setAdminEmailDraft(event.target.value)}
+                        placeholder="name@acity.edu.gh"
+                        required
+                        style={{
+                          width: "100%",
+                          minHeight: "40px",
+                          padding: "0 12px",
+                          border: "1px solid #d4d4d4",
+                          borderRadius: "8px",
+                          fontSize: "13px",
+                        }}
+                      />
+                    </label>
+                    <button type="submit" className="spreadsheet-btn spreadsheet-btn--primary">
+                      Add email
+                    </button>
+                  </form>
+                  {additionalAdminEmails.length > 0 ? (
+                    <ul style={{ display: "grid", gap: "8px", padding: 0, margin: 0 }}>
+                      {[...new Set(additionalAdminEmails.map((email) => email.trim().toLowerCase()))]
+                        .filter(Boolean)
+                        .map((email) => (
+                          <li
+                            key={email}
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              gap: "12px",
+                              padding: "10px 12px",
+                              border: "1px solid #e5e7eb",
+                              borderRadius: "6px",
+                              background: "#fff",
+                              listStyle: "none",
+                            }}
+                          >
+                            <span>{email}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setAdditionalAdminEmails((previous) =>
+                                  previous.filter(
+                                    (entry) => entry.trim().toLowerCase() !== email,
+                                  ),
+                                )
+                              }
+                              aria-label={`Remove Admin access for ${email}`}
+                              style={{
+                                border: "1px solid #d1d5db",
+                                borderRadius: "5px",
+                                background: "#fff",
+                                padding: "5px 9px",
+                                cursor: "pointer",
+                              }}
+                            >
+                              Remove
+                            </button>
+                          </li>
+                        ))}
+                    </ul>
+                  ) : (
+                    <p style={{ margin: 0, fontSize: "12px", color: "var(--muted)" }}>
+                      No additional Admin emails have been added.
+                    </p>
+                  )}
+                  <p style={{ margin: "10px 0 0", fontSize: "12px", color: "var(--muted)" }}>
+                    Lecturer dashboard access is granted to the email saved on each lecturer
+                    record. Include an Email column when uploading the lecturers spreadsheet.
+                    Changes sync automatically; access begins after the save completes.
+                  </p>
+                  {faculty.length > 0 && (
+                    <div
+                      style={{
+                        display: "grid",
+                        gap: "8px",
+                        marginTop: "12px",
+                        maxHeight: "360px",
+                        overflowY: "auto",
+                      }}
+                    >
+                      {faculty.map((member) => (
+                        <label
+                          key={member.id}
+                          style={{
+                            display: "grid",
+                            gridTemplateColumns: "minmax(140px, 1fr) minmax(200px, 1.4fr)",
+                            alignItems: "center",
+                            gap: "12px",
+                            padding: "8px 10px",
+                            border: "1px solid #e5e7eb",
+                            borderRadius: "6px",
+                            background: "#fff",
+                          }}
+                        >
+                          <span style={{ fontSize: "12px", fontWeight: 600 }}>{member.name}</span>
+                          <input
+                            type="email"
+                            value={member.email}
+                            placeholder="name@acity.edu.gh"
+                            aria-label={`Lecturer dashboard email for ${member.name}`}
+                            style={{
+                              width: "100%",
+                              minHeight: "38px",
+                              padding: "0 10px",
+                              border: "1px solid #d4d4d4",
+                              borderRadius: "7px",
+                              fontSize: "12px",
+                            }}
+                            onChange={(event) => {
+                              const email = event.target.value.toLowerCase();
+                              setFaculty((previous) =>
+                                previous.map((lecturer) =>
+                                  lecturer.id === member.id ? { ...lecturer, email } : lecturer,
+                                ),
+                              );
+                            }}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              <section className="settings-section">
+                <div>
                   <h3>Level 100 Intake Cohorts</h3>
                   <p>
                     Enable each intake independently. Disabled cohorts are removed from the Level
@@ -9105,6 +9492,7 @@ function StudentPortal({
     ["Home", "dashboard-square-01"],
     ["Timetable", "calendar-03"],
     ["Courses", "book-open-01"],
+    ["Rooms", "building-01"],
     ["Export", "download-04"],
   ];
 
@@ -9708,6 +10096,17 @@ function StudentPortal({
               </>
             )}
           </>
+        )}
+
+        {/* =========================================================================
+            STUDENT TAB 4: LIVE ROOM AVAILABILITY
+            ========================================================================= */}
+        {activeTab === "Rooms" && (
+          <StudentRoomAvailability
+            rooms={rooms}
+            events={safeEvents}
+            activeSemester={selectedSemester}
+          />
         )}
 
         {/* =========================================================================
@@ -10411,6 +10810,7 @@ export default function App() {
   );
   const [uploadedSpreadsheets, setUploadedSpreadsheets] =
     usePersistentState<UploadedSpreadsheetsState>("ac_uploaded_spreadsheets_v1", {});
+  const [additionalAdminEmails, setAdditionalAdminEmails] = useState<string[]>([]);
   const [spreadsheetHistory, setSpreadsheetHistory] = usePersistentState<SpreadsheetHistoryEntry[]>(
     "ac_spreadsheet_history_v1",
     [],
@@ -10643,6 +11043,16 @@ export default function App() {
           if (payload.settings.uploadedSpreadsheets) {
             setUploadedSpreadsheets(payload.settings.uploadedSpreadsheets);
           }
+          if (Array.isArray(payload.settings.additionalAdminEmails)) {
+            setAdditionalAdminEmails([
+              ...new Set(
+                payload.settings.additionalAdminEmails
+                  .filter((email): email is string => typeof email === "string")
+                  .map((email) => email.trim().toLowerCase())
+                  .filter(Boolean),
+              ),
+            ]);
+          }
           if (Array.isArray(payload.settings.academicProgrammes)) {
             setAcademicProgrammes(payload.settings.academicProgrammes);
           }
@@ -10773,6 +11183,7 @@ export default function App() {
       semesterStartDate,
       semesterEndDate,
       uploadedSpreadsheets,
+      additionalAdminEmails,
       timingTemplate,
       academicProgrammes,
       electiveTracks,
@@ -10798,6 +11209,7 @@ export default function App() {
     semesterStartDate,
     semesterEndDate,
     uploadedSpreadsheets,
+    additionalAdminEmails,
     timingTemplate,
     academicProgrammes,
     electiveTracks,
@@ -10949,6 +11361,8 @@ export default function App() {
         setSpreadsheetHistory={setSpreadsheetHistory}
         timingTemplate={timingTemplate}
         setTimingTemplate={setTimingTemplate}
+        additionalAdminEmails={additionalAdminEmails}
+        setAdditionalAdminEmails={setAdditionalAdminEmails}
         onLogout={handleLogout}
       />
     );

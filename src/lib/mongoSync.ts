@@ -53,6 +53,7 @@ export interface CloudWorkspacePayload {
     semesterStartDate?: string;
     semesterEndDate?: string;
     uploadedSpreadsheets?: UploadedSpreadsheetsState;
+    additionalAdminEmails?: string[];
     spreadsheetHistory?: SpreadsheetHistoryEntry[];
     timingTemplate?: TimingTemplateConfig;
     academicProgrammes?: AcademicProgrammeRecord[];

@@ -5,6 +5,7 @@ import {
   redactFacultyForRole,
   resolveWorkspaceRole,
   getAdminEmails,
+  getWorkspaceAdminEmails,
   resolveWorkspaceIdentity,
   resolveWorkspaceRequestIdentity,
   sanitizePublicStudentWorkspace,
@@ -24,6 +25,22 @@ test("additional administrator emails merge with the existing allowlist", () => 
   assert.deepEqual(
     [...admins],
     ["admin@example.edu", "owner@example.edu", "benjamin@acity.edu.gh"],
+  );
+});
+
+test("configured Admin emails are combined with environment admins", () => {
+  const admins = getWorkspaceAdminEmails(
+    { additionalAdminEmails: [" New.Admin@acity.edu.gh ", "admin@example.edu"] },
+    "owner@example.edu",
+  );
+
+  assert.deepEqual(
+    [...admins],
+    ["owner@example.edu", "new.admin@acity.edu.gh", "admin@example.edu"],
+  );
+  assert.equal(
+    resolveWorkspaceRole(admins.has("new.admin@acity.edu.gh"), false, "Admin"),
+    "Admin",
   );
 });
 
@@ -112,7 +129,17 @@ test("does not downgrade an invalid bearer token to public student access", asyn
 test("public student data excludes staff records and administrative fields", () => {
   const publicData = sanitizePublicStudentWorkspace({
     courses: [{ code: "CS101", title: "Computing", notes: "Internal", examPaperStatus: "Draft" }],
-    rooms: [{ code: "R1", capacity: 40, internalNote: "Private" }],
+    rooms: [
+      {
+        code: "R1",
+        building: "Main Block",
+        capacity: 40,
+        type: "Lecture",
+        status: "Available",
+        features: "Projector",
+        internalNote: "Private",
+      },
+    ],
     events: [{ id: "e1", code: "CS101", person: "Lecturer", privateNote: "Private" }],
     settings: {
       academicYear: "2026/27",
@@ -151,7 +178,16 @@ test("public student data excludes staff records and administrative fields", () 
   });
 
   assert.deepEqual(publicData.courses, [{ code: "CS101", title: "Computing" }]);
-  assert.deepEqual(publicData.rooms, [{ code: "R1", capacity: 40 }]);
+  assert.deepEqual(publicData.rooms, [
+    {
+      code: "R1",
+      building: "Main Block",
+      capacity: 40,
+      type: "Lecture",
+      status: "Available",
+      features: "Projector",
+    },
+  ]);
   assert.deepEqual(publicData.events, [{ id: "e1", code: "CS101", person: "Lecturer" }]);
   assert.deepEqual(publicData.settings, {
     academicYear: "2026/27",
@@ -166,6 +202,7 @@ test("lecturer workspace reads do not expose spreadsheet history snapshots", () 
   const settings = {
     academicYear: "2026/27",
     spreadsheetHistory: [{ key: "lecturers", data: [{ email: "private@acity.edu.gh" }] }],
+    additionalAdminEmails: ["admin@acity.edu.gh"],
   };
 
   assert.deepEqual(sanitizeWorkspaceSettingsForRole(settings, "Teacher"), {
