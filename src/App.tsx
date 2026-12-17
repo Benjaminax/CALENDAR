@@ -3451,11 +3451,6 @@ function StudentRoomAvailability({
         .sort((first, second) => first.room.code.localeCompare(second.room.code)),
     [liveStatuses, roomData.rooms],
   );
-  const availableCount = roomEntries.filter(
-    (entry) => entry.status === "Available" && entry.availableForStudents,
-  ).length;
-  const inSessionCount = roomEntries.filter((entry) => entry.status === "In session").length;
-  const unavailableCount = roomEntries.length - availableCount - inSessionCount;
   const formattedUpdatedAt = new Intl.DateTimeFormat("en-GH", {
     timeZone: GHANA_TIME_ZONE,
     hour: "2-digit",
@@ -3480,24 +3475,6 @@ function StudentRoomAvailability({
           </button>
         }
       />
-
-      <div className="metrics" style={{ marginTop: "20px" }}>
-        <article>
-          <span>Available for students</span>
-          <strong>{availableCount}</strong>
-          <small>Study, group work, or approved leisure</small>
-        </article>
-        <article>
-          <span>In class now</span>
-          <strong>{inSessionCount}</strong>
-          <small>Scheduled or marked in use</small>
-        </article>
-        <article>
-          <span>Unavailable</span>
-          <strong>{unavailableCount}</strong>
-          <small>Maintenance or restricted use</small>
-        </article>
-      </div>
 
       <p style={{ margin: "14px 0", color: "var(--muted)", fontSize: "12px" }}>
         Live status · Last refreshed {formattedUpdatedAt} Ghana time
